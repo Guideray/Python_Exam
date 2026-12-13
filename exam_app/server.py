@@ -199,6 +199,13 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         return cand.register(data.get("name", ""), data.get("email", ""), str(data.get("machine", ""))[:80],
                              client_ip(request))
 
+    @app.get("/api/client-identity")
+    def client_identity(machine: str = ""):
+        row = cand.identity_for_machine(machine)
+        if not row:
+            return {"name": "", "email": ""}
+        return row
+
     @app.post("/api/my-tests")
     def my_tests(data: dict = Body(...)):
         return cand.my_tests(data.get("email", ""))

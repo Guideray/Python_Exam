@@ -1,8 +1,8 @@
 """PyExam locked test app (the window candidates use).
 
-Double-click PyExam.exe. It connects to the server named in pyexam.json, or to a
-PyExam server on this PC, or starts one itself. Only one copy can be open.
-Options (for setup only): --server http://address:port   --dev (normal window, no lockdown)
+Connects to the central test server (URL in pyexam.json or baked into the installer).
+Exam data, answers, and results are stored only on that server. Only one copy can be open.
+Options: --server http://address:port   --dev (unlocked window; optional local server for developers)
 """
 
 from __future__ import annotations
@@ -72,10 +72,9 @@ def _install_error_log() -> None:
     import traceback
     from datetime import datetime
 
-    from .config import DATA_DIR
+    from .config import shell_error_log_path
     try:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        f = open(DATA_DIR / "pyexam-errors.log", "a", encoding="utf-8", buffering=1)
+        f = open(shell_error_log_path(), "a", encoding="utf-8", buffering=1)
     except OSError:
         return
 
@@ -140,8 +139,9 @@ def _serve_local(port: int) -> None:
 class Shell:
     """Methods exposed to the page as window.pywebview.api.* (attributes stay private)."""
 
-    def __init__(self, configured: str, kiosk: bool, local_cfg: dict):
-        self._configured = configured  # "" = this PC
+    def __init__(self, configured: str, kiosk: bool, local_cfg: dict, *, dev_local_server: bool = False):
+        self._configured = configured  # remote test server base URL
+        self._dev_local = dev_local_server
         self._server = ""
         self._kiosk = kiosk
         self._cfg = local_cfg
@@ -208,13 +208,28 @@ class Shell:
         return {"ok": True}
 
     def profile(self):
-        """The person using this computer, entered when PyExam was installed."""
+        """Identity from memory or the central server (not read from disk after registration)."""
+        import urllib.parse
+
         p = self._cfg.get("profile") or {}
-        return {"name": p.get("name", ""), "email": p.get("email", "")} if p.get("email") else None
+        if p.get("email"):
+            return {"name": p.get("name", ""), "email": p.get("email", "")}
+        if not self._server:
+            return None
+        try:
+            q = urllib.parse.urlencode({"machine": platform.node()})
+            body = _http(self._server + "/api/client-identity?" + q, timeout=4)
+            if body.get("email"):
+                self._cfg["profile"] = {"name": body.get("name", ""), "email": body["email"]}
+                return dict(self._cfg["profile"])
+        except Exception:
+            pass
+        # Legacy pyexam.json may still carry profile until the user signs in once.
+        leg = self._cfg.get("_legacy_profile") or {}
+        return {"name": leg.get("name", ""), "email": leg.get("email", "")} if leg.get("email") else None
 
     def save_profile(self, name, email, password=""):
-        """First time: anyone may enter it. Changing it later needs the invigilator password."""
-        from .config import load_shell_config, save_shell_config
+        """Register on the server; nothing is stored in a local database or pyexam.json."""
         from .exams import clean_email, valid_email
         name, email = " ".join(str(name or "").split()), clean_email(email)
         if not 2 <= len(name) <= 80:
@@ -225,11 +240,23 @@ class Shell:
             ok, error = self._check_password(password)
             if not ok:
                 return {"ok": False, "error": error}
-        cfg = load_shell_config()
-        cfg["profile"] = {"name": name, "email": email}
-        save_shell_config(cfg)
-        self._cfg = cfg
-        return {"ok": True, "profile": cfg["profile"]}
+        if not self._server:
+            return {"ok": False, "error": "Cannot reach the test server. Ask the invigilator."}
+        try:
+            _http(self._server + "/api/register",
+                  {"name": name, "email": email, "machine": platform.node()})
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = json.loads(exc.read().decode()).get("detail", "")
+            except Exception:
+                detail = ""
+            return {"ok": False, "error": detail or "Could not save your details on the server."}
+        except Exception:
+            return {"ok": False, "error": "Could not reach the test server. Ask the invigilator."}
+        prof = {"name": name, "email": email}
+        self._cfg["profile"] = prof
+        self._cfg.pop("_legacy_profile", None)
+        return {"ok": True, "profile": prof}
 
     def _check_password(self, password):
         ok = None
@@ -241,10 +268,13 @@ class Shell:
                     return False, "Too many attempts. Please wait a few minutes."
             except Exception:
                 ok = None
-        if ok is None:  # server not reachable: use this PC's own invigilator password
-            from .config import verify_password
-            ok = verify_password(password or "", self._cfg.get("exit_password_hash", ""),
-                                 self._cfg.get("exit_password_salt", ""))
+        if ok is None and self._dev_local:
+            from .config import DEFAULT_ADMIN_PASSWORD, verify_password
+            from .config import hash_password as hp
+            digest, salt = hp(DEFAULT_ADMIN_PASSWORD)
+            ok = verify_password(password or "", digest, salt)
+        if ok is None:
+            return False, "Cannot verify password while offline."
         return (True, "") if ok else (False, "Wrong password.")
 
     # ---- internal
@@ -298,13 +328,20 @@ class Shell:
                     url = self._configured
                 else:
                     reason = "This computer cannot reach the test server."
-            else:
+            elif self._dev_local:
                 from .server import find_running
                 url = self._server if self._server and server_alive(self._server) else find_running()
                 if not url:
                     url = self._start_local_server()
                     if not url:
                         reason = "The test could not be started on this computer."
+            else:
+                from .config import is_frozen
+                reason = (
+                    "This copy of PyExam is not set up to use a test server. Re-run PyExam Setup or ask the invigilator."
+                    if is_frozen()
+                    else "Start the server (or pass --server) before opening PyExam."
+                )
             if url:
                 self._server = url
                 self._window.load_url(url + "/exam/")
@@ -344,11 +381,14 @@ def main(argv=None) -> None:
     from .client_defaults import bundled_server_url
 
     cfg = load_shell_config()
+    if cfg.get("profile"):
+        cfg["_legacy_profile"] = dict(cfg["profile"])
+        cfg.pop("profile", None)
     baked = bundled_server_url()
-    if baked and not (a.server or cfg.get("server_url") or "").strip():
-        cfg["server_url"] = baked
-        save_shell_config(cfg)
     configured = (a.server or cfg.get("server_url") or baked or "").strip().rstrip("/")
+    if configured:
+        cfg["server_url"] = configured
+        save_shell_config(cfg)
     if configured and not configured.startswith(("http://", "https://")):
         configured = "http://" + configured
 
@@ -357,7 +397,7 @@ def main(argv=None) -> None:
     from .lockdown import ForegroundGuard, KeyboardBlocker
 
     kiosk = not a.dev
-    shell = Shell(configured, kiosk, cfg)
+    shell = Shell(configured, kiosk, cfg, dev_local_server=a.dev and not configured)
     # Before sign-in the app is an ordinary window. It locks only when the test starts (see Shell.lock).
     window = webview.create_window(
         APP_TITLE, html=LOADING_PAGE, js_api=shell, maximized=True, resizable=True, easy_drag=False,

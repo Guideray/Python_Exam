@@ -232,26 +232,36 @@ def verify_password(password: str, digest: str, salt_hex: str) -> bool:
 
 
 # ------------------------------------------------- desktop shell settings
+def shell_error_log_path() -> Path:
+    """Crash log beside the app — not under data/ (candidate PCs do not use a local database)."""
+    return app_root() / "pyexam-errors.log"
+
+
 def load_shell_config() -> dict:
-    """pyexam.json next to the app:
-    {"server_url": "http://192.168.1.10:8000", "exit_password_hash": ..., "exit_password_salt": ...}
-    The local exit password is only used when the server cannot be reached.
-    """
-    cfg: dict = {}
+    """Read pyexam.json if present. Only server_url is persisted; profile and exams live on the server."""
+    cfg: dict = {"server_url": ""}
     if SHELL_CONFIG_PATH.exists():
         try:
-            cfg = json.loads(SHELL_CONFIG_PATH.read_text(encoding="utf-8"))
+            raw = json.loads(SHELL_CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                cfg.update(raw)
         except (OSError, ValueError):
-            cfg = {}
-    if "exit_password_hash" not in cfg:
-        cfg["exit_password_hash"], cfg["exit_password_salt"] = hash_password(DEFAULT_ADMIN_PASSWORD)
-        cfg.setdefault("server_url", "")
-        save_shell_config(cfg)
+            pass
+    cfg.setdefault("server_url", "")
+    # Legacy installs may still have profile in the file; used in memory only until registered on the server.
     return cfg
 
 
 def save_shell_config(cfg: dict) -> None:
+    """Write only the server address to disk (optional when the URL is baked into the installer)."""
+    url = (cfg.get("server_url") or "").strip().rstrip("/")
+    if not url:
+        try:
+            SHELL_CONFIG_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return
     try:
-        SHELL_CONFIG_PATH.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        SHELL_CONFIG_PATH.write_text(json.dumps({"server_url": url}, indent=2) + "\n", encoding="utf-8")
     except OSError:
         pass

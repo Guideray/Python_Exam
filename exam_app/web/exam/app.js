@@ -164,7 +164,7 @@ async function saveProfile(name, email, password = "") {
   if (await shell.ready) return (await shell.call("save_profile", name, email, password)) || { ok: false, error: "Could not save." };
   const profile = { name: name.trim(), email: email.trim().toLowerCase() };
   if (!profile.name || !/^\S+@\S+\.\S+$/.test(profile.email)) return { ok: false, error: "Please enter your name and a valid email." };
-  S.profile = profile; // in-memory until refresh; identity is registered in SQLite when a test starts
+  S.profile = profile; // in-memory only; the server SQLite holds the registered person and all exam data
   return { ok: true, profile };
 }
 

@@ -280,3 +280,13 @@ def test_people_assigned_tests_and_schedule(client):
     assert e["invites"] == ["ravi@example.com"] and e["starts_at"].startswith(str((now + timedelta(days=1)).date()))
     ravi = next(p for p in c.get("/admin/api/candidates").json()["candidates"] if p["email"] == "ravi@example.com")
     assert c.delete(f"/admin/api/candidates/{ravi['id']}").status_code == 400
+
+
+def test_register_and_client_identity(client):
+    c = client
+    c.post("/api/register", json={"name": "Lab PC One", "email": "lab1@example.com", "machine": "DESK-07"})
+    c.post("/api/register", json={"name": "Lab PC Two", "email": "lab2@example.com", "machine": "DESK-08"})
+    c.post("/api/register", json={"name": "Updated Name", "email": "lab1@example.com", "machine": "DESK-07"})
+    who = c.get("/api/client-identity", params={"machine": "DESK-07"}).json()
+    assert who["email"] == "lab1@example.com" and who["name"] == "Updated Name"
+    assert c.get("/api/client-identity", params={"machine": "UNKNOWN"}).json()["email"] == ""

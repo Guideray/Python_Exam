@@ -1,7 +1,7 @@
 """Install / update / uninstall PyExam for the current Windows user (no admin rights needed).
 
 Used by PyExam-Setup.exe (install, update) and by `PyExam.exe --uninstall` (Windows "Apps" > Uninstall).
-Installs to %LOCALAPPDATA%\\Programs\\PyExam. Saved tests and results (data\\, pyexam.json) are kept on update.
+Installs to %LOCALAPPDATA%\\Programs\\PyExam. Only pyexam.json (server URL) may be kept on update; exams live on the server.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 APP_NAME = "PyExam"
 PUBLISHER = "PyExam"
 APP_EXES = ("PyExam.exe", "PyExam Admin.exe")
-KEEP = ("data", "pyexam.json")  # never removed on update
+KEEP = ("pyexam.json",)  # server URL only; no local exam database on candidate PCs
 MUTEXES = ("PyExamSecureTest", "PyExamAdminWindow")  # see single.py
 NO_WINDOW = 0x08000000
 
@@ -112,7 +112,7 @@ def register_online(server_url: str, profile: dict) -> bool:
 
 def install(payload_zip: Path, version: str, layout: Layout, server_url: str = "", progress=None,
             profile: dict | None = None) -> Path:
-    """Unpack the app, keep saved data, add shortcuts and the Windows uninstall entry."""
+    """Unpack the app, optional server URL file, shortcuts and the Windows uninstall entry."""
     d = layout.install_dir
     d.mkdir(parents=True, exist_ok=True)
     for item in d.iterdir():  # remove the old program files, keep data
@@ -133,19 +133,14 @@ def install(payload_zip: Path, version: str, layout: Layout, server_url: str = "
             if progress:
                 progress(done / total)
 
-    if server_url or profile:
+    local_data = d / "data"
+    if local_data.is_dir():
+        shutil.rmtree(local_data, ignore_errors=True)
+
+    if server_url:
         cfg_path = d / "pyexam.json"
-        cfg = {}
-        if cfg_path.exists():
-            try:
-                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                cfg = {}
-        if server_url:
-            cfg["server_url"] = server_url.strip().rstrip("/")
-        if profile:
-            cfg["profile"] = {"name": profile["name"], "email": profile["email"]}
-        cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        url = server_url.strip().rstrip("/")
+        cfg_path.write_text(json.dumps({"server_url": url}, indent=2) + "\n", encoding="utf-8")
 
     make_shortcuts(layout)
     register(layout, version)
@@ -229,16 +224,17 @@ def uninstall(argv: list[str]) -> None:
         if _msg("Please close " + " and ".join(running_apps()) + " first, then press Retry.", 0x5 | 0x30) != 4:
             return
     remove_data = "--remove-data" in argv
-    if not silent and (d / "data").exists():
-        remove_data = _msg("Also delete the tests and results saved on this computer?\n\n"
-                           "Choose No to keep them (they are used again if PyExam is installed later).",
-                           0x4 | 0x20 | 0x100) == 6  # default button: No
 
     remove_shortcuts(layout)
     unregister(layout)
 
     # This program is running from the folder being removed, so a small helper deletes it after we exit.
-    targets = [d] if remove_data else [d / n for n in os.listdir(d) if n not in KEEP] if d.exists() else []
+    if remove_data:
+        targets = [d]
+    elif d.exists():
+        targets = [d / n for n in os.listdir(d) if n not in KEEP]
+    else:
+        targets = []
     sysdir = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32"  # full paths: never another 'find'
     pid = os.getpid()
     lines = ["@echo off", ":wait",
@@ -253,6 +249,5 @@ def uninstall(argv: list[str]) -> None:
     subprocess.Popen([str(sysdir / "cmd.exe"), "/c", bat], creationflags=NO_WINDOW | 0x00000200,  # own group
                      close_fds=True, cwd=tempfile.gettempdir())
     if not silent:
-        _msg("PyExam has been removed." + ("" if remove_data else
-             "\n\nYour saved tests and results were kept in:\n" + str(d / "data")), 0x40)
+        _msg("PyExam has been removed." + ("" if remove_data else "\n\nReinstall PyExam-Setup.exe to use it again."), 0x40)
     sys.exit(0)
