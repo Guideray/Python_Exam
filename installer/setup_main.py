@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 
 from exam_app import __version__
-from exam_app.client_defaults import installer_default_server_url
+from exam_app.client_defaults import canonical_client_server_url, installer_default_server_url
 from exam_app.install import Layout, install, installed_profile, installed_version, register_online, running_apps
 
 EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
@@ -39,7 +39,8 @@ def server_from_side_file() -> str:
     """server_url from a pyexam.json sitting next to the setup file, if any."""
     here = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
     try:
-        return (json.loads((here / "pyexam.json").read_text(encoding="utf-8")).get("server_url") or "").strip()
+        raw = (json.loads((here / "pyexam.json").read_text(encoding="utf-8")).get("server_url") or "").strip()
+        return canonical_client_server_url(raw) if raw else ""
     except (OSError, ValueError, AttributeError):
         return ""
 
@@ -121,8 +122,7 @@ def run_window(layout: Layout, server_url: str) -> None:
         lines.append("Your saved tests and results are kept.")
     else:
         lines.append("PyExam will be added to your desktop and Start menu.")
-    if server_url:
-        lines.append(f"Tests will come from: {server_url}")
+        lines.append("When you open it, your scheduled tests will appear automatically.")
     info = tk.Label(body, bg=CARD, fg=MUTED, font=("Segoe UI", 10), anchor="w", justify="left",
                     wraplength=px(480), text="\n".join(lines))
     info.pack(fill="x", pady=(px(4), 0))
@@ -250,7 +250,7 @@ def main() -> None:
     a, _ = p.parse_known_args()
     layout = Layout()
     baked = installer_default_server_url(Path(getattr(sys, "_MEIPASS", "")) if getattr(sys, "frozen", False) else None)
-    server = (a.server or server_from_side_file() or baked).strip()
+    server = canonical_client_server_url(a.server or server_from_side_file() or baked)
     if a.silent:
         if running_apps():
             sys.exit(2)

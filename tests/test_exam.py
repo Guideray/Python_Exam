@@ -282,6 +282,30 @@ def test_people_assigned_tests_and_schedule(client):
     assert c.delete(f"/admin/api/candidates/{ravi['id']}").status_code == 400
 
 
+def test_write_pyexam_json_at_path(tmp_path):
+    from exam_app.client_defaults import write_bundled_from_ini
+    from exam_app.config import write_pyexam_json
+    from pathlib import Path
+    import json
+
+    write_bundled_from_ini(Path("config.server.ini"))
+    bad = tmp_path / "pyexam.json"
+    bad.write_text(
+        json.dumps(
+            {
+                "server_url": "http://93.127.206.171:80",
+                "exit_password_hash": "x",
+                "exit_password_salt": "y",
+            }
+        ),
+        encoding="utf-8",
+    )
+    write_pyexam_json("http://93.127.206.171:80", None, path=bad)
+    data = json.loads(bad.read_text(encoding="utf-8"))
+    assert data == {"server_url": "http://py-exam.guideray.in"}
+    assert "exit_password_hash" not in data
+
+
 def test_canonical_client_server_url_rejects_ip():
     from exam_app.client_defaults import canonical_client_server_url, write_bundled_from_ini
     from pathlib import Path

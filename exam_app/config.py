@@ -242,7 +242,7 @@ def shell_error_log_path() -> Path:
     return app_root() / "pyexam-errors.log"
 
 
-def write_pyexam_json(server_url: str = "", profile: dict | None = None) -> None:
+def write_pyexam_json(server_url: str = "", profile: dict | None = None, *, path: Path | None = None) -> None:
     """Persist only server_url + optional install profile (never exit passwords or IPs)."""
     from .client_defaults import canonical_client_server_url
 
@@ -252,7 +252,7 @@ def write_pyexam_json(server_url: str = "", profile: dict | None = None) -> None
         data["server_url"] = url
     if profile and profile.get("email"):
         data["profile"] = {"name": profile["name"], "email": profile["email"]}
-    path = SHELL_CONFIG_PATH
+    path = path or SHELL_CONFIG_PATH
     if not data:
         try:
             path.unlink(missing_ok=True)

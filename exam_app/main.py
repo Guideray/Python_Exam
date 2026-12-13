@@ -444,6 +444,9 @@ def main(argv=None) -> None:
     from .single import acquire_or_focus
 
     _install_error_log()
+    from .config import load_shell_config as _migrate_config
+
+    _migrate_config()  # rewrite legacy pyexam.json before the window opens
 
     if not acquire_or_focus("PyExamSecureTest", APP_TITLE):
         return  # already open: it was brought to the front

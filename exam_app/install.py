@@ -149,11 +149,20 @@ def install(payload_zip: Path, version: str, layout: Layout, server_url: str = "
     from .config import write_pyexam_json
     from .client_defaults import canonical_client_server_url
 
+    cfg_path = d / "pyexam.json"
+    kept_profile = profile
+    if kept_profile is None and cfg_path.is_file():
+        try:
+            leg = json.loads(cfg_path.read_text(encoding="utf-8")).get("profile") or {}
+            if leg.get("email"):
+                kept_profile = {"name": leg["name"], "email": leg["email"]}
+        except (OSError, ValueError, TypeError):
+            pass
     url = canonical_client_server_url(server_url)
-    if url or profile:
-        write_pyexam_json(url, profile)
-        if url and profile:
-            register_online(url, profile)
+    # Always rewrite install-dir pyexam.json (Setup.exe's app_root is not the install folder).
+    write_pyexam_json(url, kept_profile, path=cfg_path)
+    if url and kept_profile:
+        register_online(url, kept_profile)
 
     make_shortcuts(layout)
     register(layout, version)
