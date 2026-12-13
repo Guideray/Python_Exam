@@ -30,6 +30,19 @@ from .exams import ExamStore, ValidationError
 from .service import CandidateService, ExamError
 
 ADMIN_COOKIE = "pyexam_admin"
+def _download_page_html(url: str) -> str:
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Download PyExam</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{{font-family:system-ui,sans-serif;max-width:520px;margin:3rem auto;padding:0 1rem}}
+a.dl{{display:inline-block;margin-top:1rem;padding:12px 22px;background:#2563eb;color:#fff;
+text-decoration:none;border-radius:8px;font-weight:600}}a.dl:hover{{background:#1d4ed8}}</style></head>
+<body><h1>PyExam for Windows</h1>
+<p>Click below to download the installer. Double-click <b>PyExam-Setup.exe</b> after it finishes.</p>
+<p><a class="dl" href="{url}" download="PyExam-Setup.exe">Download PyExam-Setup.exe</a></p>
+<p style="color:#666;font-size:14px">Direct link: <code>{url}</code></p>
+</body></html>"""
+
+
 DEFAULT_INSTRUCTIONS = [
     "The test opens full screen and cannot be closed or switched away from until you finish.",
     "For coding questions read input with input() and print the answer with print(). Output must match exactly.",
@@ -96,6 +109,49 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     @app.get("/api/ping")
     def ping():
         return {"ok": True, "app": "pyexam", "version": __version__}
+
+    def _installer_file():
+        if not INSTALLER_EXE_PATH or not INSTALLER_EXE_PATH.is_file():
+            return None
+        return INSTALLER_EXE_PATH
+
+    def _installer_download_url(request: Request) -> str | None:
+        if not _installer_file():
+            return None
+        return str(request.base_url).rstrip("/") + "/api/download/pyexam-setup.exe"
+
+    def _serve_installer():
+        path = _installer_file()
+        if not path:
+            raise HTTPException(404, "PyExam-Setup.exe is not on this server yet. Upload it to the path in config.server.ini [installer].")
+        return FileResponse(
+            path,
+            media_type="application/octet-stream",
+            filename="PyExam-Setup.exe",
+            headers={"Content-Disposition": 'attachment; filename="PyExam-Setup.exe"'},
+        )
+
+    @app.get("/api/download/status")
+    def download_status(request: Request):
+        url = _installer_download_url(request)
+        return {"available": bool(url), "url": url, "version": __version__}
+
+    @app.get("/api/download/pyexam-setup.exe", include_in_schema=False)
+    def download_installer_api():
+        return _serve_installer()
+
+    @app.get("/api/download/", include_in_schema=False)
+    @app.get("/api/download", include_in_schema=False)
+    def download_page_api(request: Request):
+        url = _installer_download_url(request)
+        if not url:
+            return HTMLResponse(
+                "<!DOCTYPE html><html><body style='font-family:sans-serif;padding:2rem'>"
+                "<h1>PyExam download</h1><p>Installer not uploaded yet. Set <code>[installer] path</code> in "
+                "<code>config.server.ini</code> and copy <b>PyExam-Setup.exe</b> there.</p></body></html>",
+                status_code=404,
+            )
+        return HTMLResponse(_download_page_html(url))
 
     @app.get("/api/exams")
     def exams_available():
@@ -490,48 +546,14 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         """Only tells the sign-in page whether the default admin password is still in use."""
         return {"default_password": bool(db.scalar("SELECT COUNT(*) FROM admins WHERE must_change=1 AND username='admin'"))}
 
-    def _installer_file():
-        if not INSTALLER_EXE_PATH or not INSTALLER_EXE_PATH.is_file():
-            return None
-        return INSTALLER_EXE_PATH
-
-    def _installer_download_url(request: Request) -> str | None:
-        if not _installer_file():
-            return None
-        return str(request.base_url).rstrip("/") + "/download/pyexam-setup.exe"
-
     @app.get("/download/pyexam-setup.exe", include_in_schema=False)
-    def download_installer():
-        path = _installer_file()
-        if not path:
-            raise HTTPException(404, "PyExam-Setup.exe is not on this server yet. Ask your teacher to upload it.")
-        return FileResponse(
-            path,
-            media_type="application/octet-stream",
-            filename="PyExam-Setup.exe",
-            headers={"Content-Disposition": 'attachment; filename="PyExam-Setup.exe"'},
-        )
+    def download_installer_legacy():
+        return _serve_installer()
 
     @app.get("/download/", include_in_schema=False)
     @app.get("/download", include_in_schema=False)
-    def download_page(request: Request):
-        url = _installer_download_url(request)
-        if not url:
-            return HTMLResponse(
-                "<!DOCTYPE html><html><body style='font-family:sans-serif;padding:2rem'>"
-                "<h1>PyExam download</h1><p>The installer is not available on this server yet.</p></body></html>",
-                status_code=404,
-            )
-        return HTMLResponse(f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<title>Download PyExam</title><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{{font-family:system-ui,sans-serif;max-width:520px;margin:3rem auto;padding:0 1rem}}
-a.dl{{display:inline-block;margin-top:1rem;padding:12px 22px;background:#2563eb;color:#fff;
-text-decoration:none;border-radius:8px;font-weight:600}}a.dl:hover{{background:#1d4ed8}}</style></head>
-<body><h1>PyExam for Windows</h1>
-<p>Click below to download the installer. Double-click <b>PyExam-Setup.exe</b> after it finishes.</p>
-<p><a class="dl" href="{url}" download="PyExam-Setup.exe">Download PyExam-Setup.exe</a></p>
-<p style="color:#666;font-size:14px">Or copy this link: <code>{url}</code></p>
-</body></html>""")
+    def download_page_legacy(request: Request):
+        return download_page_api(request)
 
     # ============================================================= web pages
     @app.get("/", include_in_schema=False)

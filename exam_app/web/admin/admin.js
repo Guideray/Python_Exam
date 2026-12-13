@@ -936,7 +936,7 @@ async function pageSettings() {
         ${lab.setup_available ? `<p class="muted small">Share this link — clicking it downloads the installer:<br>
           <input type="text" readonly style="width:100%;margin-top:6px" id="setup-url" value="${esc(lab.setup_download)}"></p>
           <div class="row wrap"><a class="btn primary" href="${esc(lab.setup_download)}" download="PyExam-Setup.exe">${ICON("download")}Download PyExam-Setup.exe</a>
-          <a class="btn" href="/download/" target="_blank" rel="noopener">Open download page</a></div>` : `<p class="pill bad">Upload <b>PyExam-Setup.exe</b> to <code>config.server.ini</code> → <code>[installer] path</code>.</p>`}
+          <a class="btn" href="/api/download/" target="_blank" rel="noopener">Open download page</a></div>` : `<p class="pill bad">Upload <b>PyExam-Setup.exe</b> to <code>config.server.ini</code> → <code>[installer] path</code>.</p>`}
         <ol class="muted" style="line-height:1.9;padding-left:18px;margin:12px 0">
           <li>Install PyExam on each Windows lab PC (link above).</li>
           <li>Download <b>pyexam.json</b> below and use it during setup so PCs connect to this server.</li>
