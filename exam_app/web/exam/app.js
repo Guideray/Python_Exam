@@ -6,6 +6,21 @@ const $ = (id) => document.getElementById(id);
 const esc = MD.esc;
 
 // ------------------------------------------------------------------ shell
+function readDesktopBootstrap() {
+  const m = /#pyexam=([^&]+)/.exec(location.hash || "");
+  if (m) {
+    try {
+      let s = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (s.length % 4) s += "=";
+      const boot = JSON.parse(atob(s));
+      history.replaceState(null, "", location.pathname + location.search);
+      return boot;
+    } catch { /* ignore */ }
+  }
+  return window.__PYEXAM_BOOT__ || null;
+}
+const DESKTOP_BOOT = readDesktopBootstrap();
+
 const shell = {
   ready: new Promise((resolve) => {
     if (window.pywebview && window.pywebview.api) return resolve(true);
@@ -155,9 +170,15 @@ async function loadState() {
 // ------------------------------------------------------------------- home
 // Who uses this computer is entered once (normally during installation) and kept by the app.
 // The first page then lists that person's tests with their schedule; a test can start only while it is open.
+async function getMachine() {
+  if (DESKTOP_BOOT?.machine) return DESKTOP_BOOT.machine;
+  return (await shell.call("machine_name")) || "";
+}
 async function getProfile() {
   if (S.profile) return S.profile;
-  if (await shell.ready) return await shell.call("profile");
+  const boot = DESKTOP_BOOT || window.__PYEXAM_BOOT__;
+  if (boot?.profile?.email) return boot.profile;
+  if (await shell.present) return await shell.call("profile");
   return null;
 }
 async function saveProfile(name, email, password = "") {
@@ -208,10 +229,18 @@ function statusPill(t) {
 
 async function showLogin() {
   const profile = await getProfile();
-  if (!profile || !profile.email) return showProfileForm();
+  if (!profile || !profile.email) {
+    if (DESKTOP_BOOT || window.__PYEXAM_BOOT__) {
+      $("loading-text").textContent = "Please wait…";
+      showScreen("loading");
+      setTimeout(showLogin, 400);
+      return;
+    }
+    return showProfileForm();
+  }
   S.profile = profile;
   try {
-    const machine = (await shell.call("machine_name")) || "";
+    const machine = await getMachine();
     await api("register", { name: profile.name, email: profile.email, machine }, { retry: 2 });
     await refreshTests();
   } catch (e) {
@@ -337,7 +366,7 @@ $("login-form").addEventListener("submit", async (ev) => {
   $("login-error").textContent = "";
   $("btn-start").disabled = true;
   try {
-    const machine = (await shell.call("machine_name")) || "";
+    const machine = await getMachine();
     const st = await api("start", { exam_id: S.examId, email: S.profile.email, access_code: $("in-code").value, machine });
     setToken(st.token);
     S.state = st;

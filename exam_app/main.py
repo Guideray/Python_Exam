@@ -8,6 +8,7 @@ Options: --server http://address:port   --dev (unlocked window; optional local s
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import platform
 import sys
@@ -240,11 +241,36 @@ class Shell:
         self._close()
         return {"ok": True}
 
+    def _desktop_bootstrap(self) -> dict:
+        """Profile and machine name for the exam page (pywebview API is unreliable on remote URLs)."""
+        from .config import load_shell_config
+
+        cfg = load_shell_config()
+        prof = cfg.get("profile") or self._cfg.get("profile") or {}
+        if not prof.get("email"):
+            prof = self._cfg.get("profile") or {}
+        return {
+            "profile": {"name": prof.get("name", ""), "email": prof.get("email", "")} if prof.get("email") else {},
+            "machine": platform.node(),
+        }
+
+    def _exam_page_url(self, base: str) -> str:
+        boot = self._desktop_bootstrap()
+        if boot.get("profile", {}).get("email"):
+            raw = base64.urlsafe_b64encode(json.dumps(boot, separators=(",", ":")).encode()).decode().rstrip("=")
+            return f"{base.rstrip('/')}/exam/#pyexam={raw}"
+        return f"{base.rstrip('/')}/exam/"
+
     def profile(self):
         """Install-time profile from pyexam.json, else last person registered on this PC on the server."""
         import os
         import urllib.parse
 
+        boot = self._desktop_bootstrap()
+        p = boot.get("profile") or {}
+        if p.get("email"):
+            self._cfg["profile"] = dict(p)
+            return dict(p)
         p = self._cfg.get("profile") or {}
         if p.get("email"):
             return {"name": p.get("name", ""), "email": p.get("email", "")}
@@ -264,7 +290,7 @@ class Shell:
         return None
 
     def save_profile(self, name, email, password=""):
-        """Register on the server; nothing is stored in a local database or pyexam.json."""
+        """Register on the server and persist profile in pyexam.json."""
         from .exams import clean_email, valid_email
         name, email = " ".join(str(name or "").split()), clean_email(email)
         if not 2 <= len(name) <= 80:
@@ -291,6 +317,8 @@ class Shell:
         prof = {"name": name, "email": email}
         self._cfg["profile"] = prof
         self._cfg.pop("_legacy_profile", None)
+        from .config import write_pyexam_json
+        write_pyexam_json(self._configured or self._server or "", prof)
         return {"ok": True, "profile": prof}
 
     def _check_password(self, password):
@@ -377,7 +405,7 @@ class Shell:
             self._cancel_nav_timer()
             if url:
                 self._server = url
-                self._window.load_url(url + "/exam/")
+                self._window.load_url(self._exam_page_url(url))
                 nav_deadline = threading.Timer(35.0, self._on_nav_timeout)
                 self._nav_timer = nav_deadline
                 nav_deadline.start()
@@ -569,6 +597,13 @@ def main(argv=None) -> None:
 
     def on_loaded():
         shell._cancel_nav_timer()
+        boot = shell._desktop_bootstrap()
+        if boot.get("profile", {}).get("email"):
+            try:
+                js = "window.__PYEXAM_BOOT__=" + json.dumps(boot) + ";if(typeof showLogin==='function')showLogin();"
+                window.evaluate_js(js)
+            except Exception:
+                pass
 
     window.events.loaded += on_loaded
 
