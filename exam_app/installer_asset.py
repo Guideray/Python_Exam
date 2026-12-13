@@ -34,8 +34,12 @@ def ensure_installer_available() -> Path | None:
     bundled = resource_dir() / "bundled" / STANDARD_NAME
     if bundled.is_file():
         shutil.copy2(bundled, dst)
-        log.info("Published installer to server path %s", dst)
+        msg = f"Published installer {bundled} -> {dst}"
+        log.info(msg)
+        print(msg, flush=True)
         return dst
+    log.warning("Bundled installer missing: %s", bundled)
+    print(f"WARNING: bundled installer not found at {bundled}", flush=True)
 
     src_dist = app_root() / "dist" / STANDARD_NAME
     if src_dist.is_file():

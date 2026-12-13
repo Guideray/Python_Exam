@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, excel, runner
 from .admin_service import AdminService
 from .config import DB_PATH, DEFAULT_PORT, SERVER_BIND_HOST, WEB_DIR, config_summary, installer_search_paths, resolve_installer_file
+from .installer_asset import ensure_installer_available
 from .db import Database
 from .exams import ExamStore, ValidationError
 from .service import CandidateService, ExamError
@@ -63,8 +64,6 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     admin = AdminService(db, store, cand)
     admin.ensure_default_admin()
     store.seed_sample()
-
-    from .installer_asset import ensure_installer_available
 
     ensure_installer_available()
 
@@ -123,13 +122,13 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         return str(request.base_url).rstrip("/") + "/api/download/pyexam-setup.exe"
 
     def _serve_installer():
-        path = _installer_file()
+        path = _installer_file() or ensure_installer_available()
         if not path:
             tried = ", ".join(str(p) for p in installer_search_paths())
             raise HTTPException(
                 404,
-                f"PyExam-Setup.exe not found. On server deploy, git pull must include exam_app/bundled/, "
-                f"then restart the app (it copies to config [installer] path). Checked: {tried}",
+                f"PyExam-Setup.exe not found. Run: APP_ENV=server .venv/bin/python -m exam_app.publish_installer "
+                f"(needs exam_app/bundled/PyExam-Setup.exe from git). Checked: {tried}",
             )
         return FileResponse(
             path,
@@ -140,8 +139,10 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     @app.get("/api/download/status")
     def download_status(request: Request):
-        path = _installer_file()
-        url = _installer_download_url(request)
+        path = _installer_file() or ensure_installer_available()
+        url = _installer_download_url(request) if path else None
+        if path and not url:
+            url = str(request.base_url).rstrip("/") + "/api/download/pyexam-setup.exe"
         return {
             "available": bool(url),
             "url": url,
