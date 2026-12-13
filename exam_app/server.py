@@ -128,8 +128,8 @@ def create_app(db_path: Path | None = None) -> FastAPI:
             tried = ", ".join(str(p) for p in installer_search_paths())
             raise HTTPException(
                 404,
-                f"PyExam-Setup.exe not found. Copy the file to downloads/PyExam-Setup.exe in the project folder "
-                f"(or set [installer] path in config.server.ini). Checked: {tried}",
+                f"PyExam-Setup.exe not found. On server deploy, git pull must include exam_app/bundled/, "
+                f"then restart the app (it copies to config [installer] path). Checked: {tried}",
             )
         return FileResponse(
             path,

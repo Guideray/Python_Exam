@@ -23,4 +23,4 @@ build-backend = "setuptools.build_meta"
 packages = ["exam_app"]
 
 [tool.setuptools.package-data]
-exam_app = ["sample_exam.json", "web/**/*"]
+exam_app = ["sample_exam.json", "web/**/*", "bundled/PyExam-Setup.exe"]

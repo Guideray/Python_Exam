@@ -21,9 +21,8 @@ New-Item -ItemType Directory -Force dist | Out-Null
 & $py -m PyInstaller --noconfirm --distpath dist --workpath build\work-setup PyExamSetup.spec
 if ($LASTEXITCODE -ne 0) { throw "Setup build failed" }
 
-New-Item -ItemType Directory -Force downloads | Out-Null
-Copy-Item -Force dist\PyExam-Setup.exe downloads\PyExam-Setup.exe
+New-Item -ItemType Directory -Force exam_app\bundled | Out-Null
+Copy-Item -Force dist\PyExam-Setup.exe exam_app\bundled\PyExam-Setup.exe
 $size = [math]::Round((Get-Item dist\PyExam-Setup.exe).Length / 1MB, 1)
 Write-Host "`nReady: dist\PyExam-Setup.exe ($size MB)"
-Write-Host "Also published to downloads\PyExam-Setup.exe (used by the server's download link)."
-Write-Host "Deploy the downloads folder to your Linux server, or scp downloads/PyExam-Setup.exe there."
+Write-Host "Bundled to exam_app\bundled (server copies to /var/lib/pyexam on start)."

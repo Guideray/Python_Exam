@@ -159,9 +159,9 @@ def installer_search_paths() -> list[Path]:
     if INSTALLER_EXE_PATH:
         out.append(INSTALLER_EXE_PATH)
     out.extend([
-        root / "downloads" / "PyExam-Setup.exe",
+        resource_dir() / "bundled" / "PyExam-Setup.exe",
         root / "dist" / "PyExam-Setup.exe",
-        DATA_DIR / "PyExam-Setup.exe",
+        root / "downloads" / "PyExam-Setup.exe",
     ])
     seen: set[Path] = set()
     unique: list[Path] = []
