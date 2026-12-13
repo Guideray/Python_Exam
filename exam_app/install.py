@@ -147,7 +147,7 @@ def install(payload_zip: Path, version: str, layout: Layout, server_url: str = "
         shutil.rmtree(local_data, ignore_errors=True)
 
     from .config import write_pyexam_json
-    from .client_defaults import canonical_client_server_url
+    from .client_defaults import bundled_server_url, canonical_client_server_url
 
     cfg_path = d / "pyexam.json"
     kept_profile = profile
@@ -158,7 +158,7 @@ def install(payload_zip: Path, version: str, layout: Layout, server_url: str = "
                 kept_profile = {"name": leg["name"], "email": leg["email"]}
         except (OSError, ValueError, TypeError):
             pass
-    url = canonical_client_server_url(server_url)
+    url = canonical_client_server_url(server_url or bundled_server_url())
     # Always rewrite install-dir pyexam.json (Setup.exe's app_root is not the install folder).
     write_pyexam_json(url, kept_profile, path=cfg_path)
     if url and kept_profile:

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from exam_app import __version__
 from exam_app.client_defaults import canonical_client_server_url, installer_default_server_url
-from exam_app.install import Layout, install, installed_profile, installed_version, register_online, running_apps
+from exam_app.install import Layout, install, installed_profile, installed_version, running_apps
 
 EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
 
@@ -55,6 +55,11 @@ def check_profile(name: str, email: str) -> tuple[dict | None, str]:
 
 
 def launch(layout: Layout) -> None:
+    from exam_app.config import APP_TITLE
+    from exam_app.single import acquire_or_focus
+
+    if not acquire_or_focus("PyExamSecureTest", APP_TITLE, wait=1.0):
+        return  # already open — focused instead of starting a second copy
     exe = layout.install_dir / "PyExam.exe"
     subprocess.Popen([str(exe)], cwd=str(layout.install_dir), close_fds=True,
                      creationflags=0x00000008 | 0x00000200)  # detached, own process group
@@ -246,6 +251,10 @@ def run_window(layout: Layout, server_url: str) -> None:
 
 
 def main() -> None:
+    from exam_app.single import acquire_or_focus
+
+    if not acquire_or_focus("PyExamSetup", "PyExam Setup"):
+        return
     p = argparse.ArgumentParser(prog="PyExam-Setup")
     p.add_argument("--silent", action="store_true", help="install without showing a window")
     p.add_argument("--server", default="", help="admin PC address the test app should use")
@@ -265,7 +274,6 @@ def main() -> None:
             if not profile:
                 sys.exit(3)
         install(payload(), __version__, layout, server, profile=profile)
-        register_online(server, profile or installed_profile(layout))
         if not a.no_launch:
             launch(layout)
         return

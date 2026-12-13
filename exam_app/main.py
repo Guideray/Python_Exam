@@ -94,6 +94,26 @@ OFFLINE_PAGE = f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_PAGE_STYLE
 {_PAGE_SCRIPT}<script>setInterval(()=>window.pywebview&&window.pywebview.api.retry(),8000)</script></body></html>"""
 
 
+def _legacy_exam_bootstrap_js(boot: dict) -> str:
+    """Works with older exam app.js on the server (no hash / __PYEXAM_BOOT__ support)."""
+    payload = json.dumps(boot)
+    return (
+        "(function(){var b="
+        + payload
+        + ";window.__PYEXAM_BOOT__=b;if(!b.profile||!b.profile.email)return;"
+        "if(typeof shell!=='undefined'&&shell.call){var _c=shell.call.bind(shell);"
+        "shell.call=function(){var n=arguments[0],a=[].slice.call(arguments,1);"
+        "if(n==='profile')return Promise.resolve(b.profile);"
+        "if(n==='machine_name')return Promise.resolve(b.machine||'');"
+        "return _c.apply(shell,[n].concat(a));};}"
+        "if(typeof S!=='undefined')S.profile=b.profile;"
+        "function go(n){var f=document.getElementById('profile-form');if(f)f.hidden=true;"
+        "if(typeof showLogin==='function'){showLogin();return;}"
+        "if(n<12)setTimeout(function(){go(n+1);},250);}"
+        "go(0);})();"
+    )
+
+
 _job_handle = None
 
 
@@ -255,11 +275,14 @@ class Shell:
         }
 
     def _exam_page_url(self, base: str) -> str:
+        from . import __version__
+
         boot = self._desktop_bootstrap()
+        prefix = f"{base.rstrip('/')}/exam/?v={__version__}"
         if boot.get("profile", {}).get("email"):
             raw = base64.urlsafe_b64encode(json.dumps(boot, separators=(",", ":")).encode()).decode().rstrip("=")
-            return f"{base.rstrip('/')}/exam/#pyexam={raw}"
-        return f"{base.rstrip('/')}/exam/"
+            return f"{prefix}#pyexam={raw}"
+        return prefix
 
     def profile(self):
         """Install-time profile from pyexam.json, else last person registered on this PC on the server."""
@@ -600,8 +623,7 @@ def main(argv=None) -> None:
         boot = shell._desktop_bootstrap()
         if boot.get("profile", {}).get("email"):
             try:
-                js = "window.__PYEXAM_BOOT__=" + json.dumps(boot) + ";if(typeof showLogin==='function')showLogin();"
-                window.evaluate_js(js)
+                window.evaluate_js(_legacy_exam_bootstrap_js(boot))
             except Exception:
                 pass
 

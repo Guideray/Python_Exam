@@ -244,10 +244,12 @@ def shell_error_log_path() -> Path:
 
 def write_pyexam_json(server_url: str = "", profile: dict | None = None, *, path: Path | None = None) -> None:
     """Persist only server_url + optional install profile (never exit passwords or IPs)."""
-    from .client_defaults import canonical_client_server_url
+    from .client_defaults import bundled_server_url, canonical_client_server_url
 
     data: dict = {}
     url = canonical_client_server_url(server_url)
+    if not url:
+        url = bundled_server_url()
     if url:
         data["server_url"] = url
     if profile and profile.get("email"):
