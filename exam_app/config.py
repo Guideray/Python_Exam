@@ -18,6 +18,7 @@ DEFAULT_ADMIN_PASSWORD = "admin123"
 ACTIVE_PROFILE = "dev"
 DATA_DIR: Path
 DB_PATH: Path
+INSTALLER_EXE_PATH: Path | None = None
 DEFAULT_PORT = 8000
 SERVER_BIND_HOST = "127.0.0.1"
 
@@ -113,7 +114,7 @@ def _load_ini() -> ConfigParser:
 
 
 def _apply_ini() -> None:
-    global ACTIVE_PROFILE, DATA_DIR, DB_PATH, DEFAULT_PORT, SERVER_BIND_HOST
+    global ACTIVE_PROFILE, DATA_DIR, DB_PATH, INSTALLER_EXE_PATH, DEFAULT_PORT, SERVER_BIND_HOST
     load_env_file()
     cp = _load_ini()
     ACTIVE_PROFILE = cp.get("pyexam", "profile", fallback="dev")
@@ -135,6 +136,14 @@ def _apply_ini() -> None:
     except (ValueError, NoSectionError):
         DEFAULT_PORT = 8000
 
+    inst = os.environ.get("PYEXAM_INSTALLER_PATH", "").strip()
+    if not inst:
+        try:
+            inst = cp.get("installer", "path", fallback="").strip()
+        except NoSectionError:
+            inst = ""
+    INSTALLER_EXE_PATH = _resolve_path(inst) if inst else None
+
 
 _apply_ini()
 
@@ -144,7 +153,13 @@ SAMPLE_EXAM_PATH = resource_dir() / "sample_exam.json"
 
 
 def config_summary() -> dict:
-    return {"profile": ACTIVE_PROFILE, "database": str(DB_PATH), "host": SERVER_BIND_HOST, "port": DEFAULT_PORT}
+    return {
+        "profile": ACTIVE_PROFILE,
+        "database": str(DB_PATH),
+        "host": SERVER_BIND_HOST,
+        "port": DEFAULT_PORT,
+        "installer": str(INSTALLER_EXE_PATH) if INSTALLER_EXE_PATH else None,
+    }
 
 
 # ------------------------------------------------------------------ hashing

@@ -933,14 +933,18 @@ async function pageSettings() {
     <div class="card"><h2>Lab computers</h2>
       ${lab.shared ? `
         <p>Other computers on this network can take tests from this computer.</p>
-        <ol class="muted" style="line-height:1.9;padding-left:18px;margin:0 0 12px">
-          <li>Download the lab setup file below.</li>
-          <li>On each lab computer, put it in the same folder as <b>PyExam-Setup.exe</b>, then double-click <b>PyExam-Setup.exe</b>.</li>
-          <li>Candidates open <b>PyExam</b> from the desktop. It connects to this computer automatically.</li>
+        ${lab.setup_available ? `<p class="muted small">Share this link — clicking it downloads the installer:<br>
+          <input type="text" readonly style="width:100%;margin-top:6px" id="setup-url" value="${esc(lab.setup_download)}"></p>
+          <div class="row wrap"><a class="btn primary" href="${esc(lab.setup_download)}" download="PyExam-Setup.exe">${ICON("download")}Download PyExam-Setup.exe</a>
+          <a class="btn" href="/download/" target="_blank" rel="noopener">Open download page</a></div>` : `<p class="pill bad">Upload <b>PyExam-Setup.exe</b> to <code>config.server.ini</code> → <code>[installer] path</code>.</p>`}
+        <ol class="muted" style="line-height:1.9;padding-left:18px;margin:12px 0">
+          <li>Install PyExam on each Windows lab PC (link above).</li>
+          <li>Download <b>pyexam.json</b> below and use it during setup so PCs connect to this server.</li>
+          <li>Candidates open <b>PyExam</b> from the desktop.</li>
         </ol>
-        <div class="row"><a class="btn primary" href="/admin/api/lab/setup-file">${ICON("download")}Download lab setup file</a>
-          <span class="muted small">This computer's address: <b>${esc(lab.address)}</b></span></div>
-        <p class="muted small">Keep <b>PyExam Admin</b> open on this computer while tests are running. If Windows asks about network access the first time, choose <b>Allow</b>.</p>`
+        <div class="row"><a class="btn primary" href="/admin/api/lab/setup-file">${ICON("download")}Download lab setup file (pyexam.json)</a>
+          <span class="muted small">Server: <b>${esc(lab.address)}</b></span></div>
+        <p class="muted small">Keep the test server running while exams are in progress.</p>`
       : `<p class="muted">Right now only this computer can take tests. To let other lab computers connect, close everything and open <b>PyExam Admin</b> on this computer, then come back to this page.</p>`}</div>`;
 
   $("p-save").onclick = async () => {

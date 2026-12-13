@@ -19,13 +19,12 @@ from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, excel, runner
 from .admin_service import AdminService
-from .config import DB_PATH, DEFAULT_PORT, SERVER_BIND_HOST, WEB_DIR, config_summary
+from .config import DB_PATH, DEFAULT_PORT, INSTALLER_EXE_PATH, SERVER_BIND_HOST, WEB_DIR, config_summary
 from .db import Database
 from .exams import ExamStore, ValidationError
 from .service import CandidateService, ExamError
@@ -466,7 +465,18 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     @app.get(f"{base}/lab")
     def lab_info(request: Request, a: dict = A):
         port = request.url.port or 80
-        return {"shared": LISTEN_HOST == "0.0.0.0", "address": f"http://{lan_address()}:{port}"}
+        setup = _installer_download_url(request)
+        return {
+            "shared": LISTEN_HOST == "0.0.0.0",
+            "address": f"http://{lan_address()}:{port}",
+            "setup_download": setup,
+            "setup_available": bool(setup),
+        }
+
+    @app.get(f"{base}/installer")
+    def installer_info(request: Request, a: dict = A):
+        setup = _installer_download_url(request)
+        return {"available": bool(setup), "url": setup}
 
     @app.get(f"{base}/lab/setup-file")
     def lab_setup_file(request: Request, a: dict = A):
@@ -479,6 +489,49 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     def first_run():
         """Only tells the sign-in page whether the default admin password is still in use."""
         return {"default_password": bool(db.scalar("SELECT COUNT(*) FROM admins WHERE must_change=1 AND username='admin'"))}
+
+    def _installer_file():
+        if not INSTALLER_EXE_PATH or not INSTALLER_EXE_PATH.is_file():
+            return None
+        return INSTALLER_EXE_PATH
+
+    def _installer_download_url(request: Request) -> str | None:
+        if not _installer_file():
+            return None
+        return str(request.base_url).rstrip("/") + "/download/pyexam-setup.exe"
+
+    @app.get("/download/pyexam-setup.exe", include_in_schema=False)
+    def download_installer():
+        path = _installer_file()
+        if not path:
+            raise HTTPException(404, "PyExam-Setup.exe is not on this server yet. Ask your teacher to upload it.")
+        return FileResponse(
+            path,
+            media_type="application/octet-stream",
+            filename="PyExam-Setup.exe",
+            headers={"Content-Disposition": 'attachment; filename="PyExam-Setup.exe"'},
+        )
+
+    @app.get("/download/", include_in_schema=False)
+    @app.get("/download", include_in_schema=False)
+    def download_page(request: Request):
+        url = _installer_download_url(request)
+        if not url:
+            return HTMLResponse(
+                "<!DOCTYPE html><html><body style='font-family:sans-serif;padding:2rem'>"
+                "<h1>PyExam download</h1><p>The installer is not available on this server yet.</p></body></html>",
+                status_code=404,
+            )
+        return HTMLResponse(f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Download PyExam</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{{font-family:system-ui,sans-serif;max-width:520px;margin:3rem auto;padding:0 1rem}}
+a.dl{{display:inline-block;margin-top:1rem;padding:12px 22px;background:#2563eb;color:#fff;
+text-decoration:none;border-radius:8px;font-weight:600}}a.dl:hover{{background:#1d4ed8}}</style></head>
+<body><h1>PyExam for Windows</h1>
+<p>Click below to download the installer. Double-click <b>PyExam-Setup.exe</b> after it finishes.</p>
+<p><a class="dl" href="{url}" download="PyExam-Setup.exe">Download PyExam-Setup.exe</a></p>
+<p style="color:#666;font-size:14px">Or copy this link: <code>{url}</code></p>
+</body></html>""")
 
     # ============================================================= web pages
     @app.get("/", include_in_schema=False)
