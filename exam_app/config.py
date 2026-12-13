@@ -242,39 +242,17 @@ def shell_error_log_path() -> Path:
     return app_root() / "pyexam-errors.log"
 
 
-def load_shell_config() -> dict:
-    """Read pyexam.json if present. Only server_url is persisted; profile and exams live on the server."""
-    cfg: dict = {"server_url": ""}
-    if SHELL_CONFIG_PATH.exists():
-        try:
-            raw = json.loads(SHELL_CONFIG_PATH.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                cfg.update(raw)
-        except (OSError, ValueError):
-            pass
-    cfg.setdefault("server_url", "")
-    # Legacy installs may still have profile in the file; used in memory only until registered on the server.
-    return cfg
+def write_pyexam_json(server_url: str = "", profile: dict | None = None) -> None:
+    """Persist only server_url + optional install profile (never exit passwords or IPs)."""
+    from .client_defaults import canonical_client_server_url
 
-
-def save_shell_config(cfg: dict) -> None:
-    """Update server_url on disk without removing install-time profile (exams still live on the server)."""
-    path = SHELL_CONFIG_PATH
     data: dict = {}
-    if path.is_file():
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                data = raw
-        except (OSError, ValueError):
-            data = {}
-    url = (cfg.get("server_url") or "").strip().rstrip("/")
+    url = canonical_client_server_url(server_url)
     if url:
         data["server_url"] = url
-    elif "server_url" in data:
-        del data["server_url"]
-    for drop in ("exit_password_hash", "exit_password_salt"):
-        data.pop(drop, None)
+    if profile and profile.get("email"):
+        data["profile"] = {"name": profile["name"], "email": profile["email"]}
+    path = SHELL_CONFIG_PATH
     if not data:
         try:
             path.unlink(missing_ok=True)
@@ -285,3 +263,34 @@ def save_shell_config(cfg: dict) -> None:
         path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     except OSError:
         pass
+
+
+def load_shell_config() -> dict:
+    """Read pyexam.json — strips legacy fields and normalizes the server address."""
+    from .client_defaults import canonical_client_server_url
+
+    cfg: dict = {}
+    dirty = False
+    if SHELL_CONFIG_PATH.exists():
+        try:
+            raw = json.loads(SHELL_CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                cfg = raw
+        except (OSError, ValueError):
+            cfg = {}
+    for drop in ("exit_password_hash", "exit_password_salt"):
+        if drop in cfg:
+            cfg.pop(drop, None)
+            dirty = True
+    raw_url = (cfg.get("server_url") or "").strip()
+    url = canonical_client_server_url(raw_url)
+    if url != raw_url.rstrip("/"):
+        dirty = True
+    cfg["server_url"] = url
+    if dirty:
+        write_pyexam_json(url, cfg.get("profile") if isinstance(cfg.get("profile"), dict) else None)
+    return cfg
+
+
+def save_shell_config(cfg: dict) -> None:
+    write_pyexam_json(cfg.get("server_url", ""), cfg.get("profile") if isinstance(cfg.get("profile"), dict) else None)

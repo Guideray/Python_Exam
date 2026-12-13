@@ -282,6 +282,15 @@ def test_people_assigned_tests_and_schedule(client):
     assert c.delete(f"/admin/api/candidates/{ravi['id']}").status_code == 400
 
 
+def test_canonical_client_server_url_rejects_ip():
+    from exam_app.client_defaults import canonical_client_server_url, write_bundled_from_ini
+    from pathlib import Path
+
+    write_bundled_from_ini(Path("config.server.ini"))
+    assert canonical_client_server_url("http://93.127.206.171:80") == "http://py-exam.guideray.in"
+    assert canonical_client_server_url("http://py-exam.guideray.in") == "http://py-exam.guideray.in"
+
+
 def test_register_and_client_identity(client):
     c = client
     c.post("/api/register", json={"name": "Lab PC One", "email": "lab1@example.com", "machine": "DESK-07"})

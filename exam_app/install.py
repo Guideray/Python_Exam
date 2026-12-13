@@ -146,25 +146,14 @@ def install(payload_zip: Path, version: str, layout: Layout, server_url: str = "
     if local_data.is_dir():
         shutil.rmtree(local_data, ignore_errors=True)
 
-    if server_url or profile:
-        cfg_path = d / "pyexam.json"
-        data: dict = {}
-        if cfg_path.is_file():
-            try:
-                raw = json.loads(cfg_path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    data = raw
-            except (OSError, ValueError):
-                data = {}
-        if server_url:
-            data["server_url"] = server_url.strip().rstrip("/")
-        if profile:
-            data["profile"] = {"name": profile["name"], "email": profile["email"]}
-        data.pop("exit_password_hash", None)
-        data.pop("exit_password_salt", None)
-        cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        if server_url and profile:
-            register_online(server_url, profile)
+    from .config import write_pyexam_json
+    from .client_defaults import canonical_client_server_url
+
+    url = canonical_client_server_url(server_url)
+    if url or profile:
+        write_pyexam_json(url, profile)
+        if url and profile:
+            register_online(url, profile)
 
     make_shortcuts(layout)
     register(layout, version)

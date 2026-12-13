@@ -40,21 +40,16 @@ from .exams import ExamStore, ValidationError
 from .service import CandidateService, ExamError
 
 ADMIN_COOKIE = "pyexam_admin"
-def _download_page_html(exe_url: str, json_url: str, server_url: str) -> str:
-    extra = ""
-    if server_url:
-        extra = f"""<p style="margin-top:1.25rem">For lab PCs, place <a href="{json_url}" download="pyexam.json">pyexam.json</a> 
-next to the installer (or use a build that already includes <code>{server_url}</code>).</p>"""
+def _download_page_html(exe_url: str, json_url: str) -> str:
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <title>Download PyExam</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{{font-family:system-ui,sans-serif;max-width:520px;margin:3rem auto;padding:0 1rem}}
 a.dl{{display:inline-block;margin-top:1rem;padding:12px 22px;background:#2563eb;color:#fff;
 text-decoration:none;border-radius:8px;font-weight:600}}a.dl:hover{{background:#1d4ed8}}</style></head>
 <body><h1>PyExam for Windows</h1>
-<p>Click below to download the installer. Double-click <b>PyExam-Setup.exe</b> after it finishes.</p>
+<p>Download and run <b>PyExam-Setup.exe</b> on each lab computer. The installer already points at this server.</p>
 <p><a class="dl" href="{exe_url}" download="PyExam-Setup.exe">Download PyExam-Setup.exe</a></p>
-{extra}
-<p style="color:#666;font-size:14px">Direct link: <code>{exe_url}</code></p>
+<p><a href="{json_url}" download="pyexam.json">Optional: lab setup file</a> (only if you need a custom address).</p>
 </body></html>"""
 
 
@@ -182,7 +177,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                 status_code=404,
             )
         pub = client_server_url_from_request(request)
-        return HTMLResponse(_download_page_html(url, f"{pub}/api/download/pyexam.json", pub))
+        return HTMLResponse(_download_page_html(url, f"{pub}/api/download/pyexam.json"))
 
     @app.get("/api/exams")
     def exams_available():
@@ -585,10 +580,12 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     @app.get(f"{base}/lab/setup-file")
     def lab_setup_file(request: Request, a: dict = A):
-        port = request.url.port or 80
         url = client_server_url_from_request(request)
         if not url:
-            url = f"http://{lan_address()}:{port}"
+            raise HTTPException(
+                404,
+                "Set [client] public_url in config.server.ini so lab PCs get the correct address.",
+            )
         cfg = json.dumps({"server_url": url}, indent=2)
         return Response(cfg, media_type="application/json",
                         headers={"Content-Disposition": 'attachment; filename="pyexam.json"'})

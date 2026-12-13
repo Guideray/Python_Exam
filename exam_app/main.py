@@ -33,17 +33,15 @@ def server_alive(url: str) -> bool:
 
 def server_url_candidates(configured: str) -> list[str]:
     """URLs to try in order (wrong IP / https certs are common on lab installs)."""
-    from .client_defaults import bundled_server_url
+    from .client_defaults import bundled_server_url, canonical_client_server_url
 
     seen: set[str] = set()
     out: list[str] = []
 
     def add(raw: str) -> None:
-        u = (raw or "").strip().rstrip("/")
+        u = canonical_client_server_url(raw)
         if not u or u in seen:
             return
-        if not u.startswith(("http://", "https://")):
-            u = "http://" + u
         seen.add(u)
         out.append(u)
 
@@ -57,12 +55,10 @@ def server_url_candidates(configured: str) -> list[str]:
 
 
 def resolve_server_url(configured: str) -> tuple[str | None, str]:
-    reason = "This computer cannot reach the test server. Check internet or ask the invigilator."
+    reason = "Ask the invigilator to check the network."
     for url in server_url_candidates(configured):
         if server_alive(url):
             return url, ""
-    if (configured or "").strip().startswith("https://"):
-        reason += " (Secure connection failed — fix the server certificate or use http://.)"
     return None, reason
 
 
@@ -86,7 +82,7 @@ function retry(){document.getElementById('msg').textContent='Trying again…';wi
 </script>"""
 
 LOADING_PAGE = f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_PAGE_STYLE}</head><body>
-<div class="box"><div class="spin"></div><h1><span class="logo">&gt;_</span> PyExam</h1><p>Starting the test…</p></div>
+<div class="box"><div class="spin"></div><h1><span class="logo">&gt;_</span> PyExam</h1><p>Getting ready…</p></div>
 {_PAGE_SCRIPT}</body></html>"""
 
 OFFLINE_PAGE = f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_PAGE_STYLE}</head><body>
@@ -402,7 +398,7 @@ class Shell:
         if not self._connect_lock.acquire(blocking=False):
             return
         try:
-            self._ui_show_status("Connecting to the test server…")
+            self._ui_show_status("Connecting…")
             reason = ""
             url = None
             if self._configured:
@@ -457,13 +453,13 @@ def main(argv=None) -> None:
     p.add_argument("--dev", action="store_true", help="normal window without lockdown")
     a, _ = p.parse_known_args(argv)
 
-    from .client_defaults import bundled_server_url
+    from .client_defaults import bundled_server_url, canonical_client_server_url
 
     cfg = load_shell_config()
     baked = bundled_server_url()
-    configured = (a.server or cfg.get("server_url") or baked or "").strip().rstrip("/")
+    configured = canonical_client_server_url(a.server or cfg.get("server_url") or baked or "")
+    cfg["server_url"] = configured
     if configured:
-        cfg["server_url"] = configured
         save_shell_config(cfg)
     if configured and not configured.startswith(("http://", "https://")):
         configured = "http://" + configured

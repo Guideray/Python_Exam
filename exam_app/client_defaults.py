@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 from configparser import ConfigParser
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .config import PUBLIC_CLIENT_URL, resource_dir
+
+_IP_HOST = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 
 BUNDLED_REL = Path("bundled") / "client_defaults.json"
 
@@ -16,6 +20,34 @@ def _read_json(path: Path) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return {}
+
+
+def is_unsuitable_client_url(url: str) -> bool:
+    """Raw IP or :80 on IP breaks nginx virtual hosts — use the public domain instead."""
+    u = (url or "").strip().rstrip("/")
+    if not u:
+        return False
+    try:
+        p = urlparse(u if "://" in u else "http://" + u)
+    except ValueError:
+        return True
+    host = (p.hostname or "").lower()
+    if _IP_HOST.match(host):
+        return True
+    if host in ("localhost", "127.0.0.1", "::1"):
+        return True
+    return False
+
+
+def canonical_client_server_url(url: str) -> str:
+    """URL stored in pyexam.json and used by the desktop app."""
+    u = (url or "").strip().rstrip("/")
+    if u and not u.startswith(("http://", "https://")):
+        u = "http://" + u
+    preferred = bundled_server_url()
+    if preferred and (not u or is_unsuitable_client_url(u)):
+        return preferred
+    return u
 
 
 def bundled_server_url() -> str:
