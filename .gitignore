@@ -1,6 +1,7 @@
 build/
 dist/
 data/
+downloads/*.exe
 .venv/
 __pycache__/
 *.pyc

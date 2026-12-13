@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, excel, runner
 from .admin_service import AdminService
-from .config import DB_PATH, DEFAULT_PORT, INSTALLER_EXE_PATH, SERVER_BIND_HOST, WEB_DIR, config_summary
+from .config import DB_PATH, DEFAULT_PORT, SERVER_BIND_HOST, WEB_DIR, config_summary, installer_search_paths, resolve_installer_file
 from .db import Database
 from .exams import ExamStore, ValidationError
 from .service import CandidateService, ExamError
@@ -111,9 +111,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         return {"ok": True, "app": "pyexam", "version": __version__}
 
     def _installer_file():
-        if not INSTALLER_EXE_PATH or not INSTALLER_EXE_PATH.is_file():
-            return None
-        return INSTALLER_EXE_PATH
+        return resolve_installer_file()
 
     def _installer_download_url(request: Request) -> str | None:
         if not _installer_file():
@@ -123,7 +121,12 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     def _serve_installer():
         path = _installer_file()
         if not path:
-            raise HTTPException(404, "PyExam-Setup.exe is not on this server yet. Upload it to the path in config.server.ini [installer].")
+            tried = ", ".join(str(p) for p in installer_search_paths())
+            raise HTTPException(
+                404,
+                f"PyExam-Setup.exe not found. Copy the file to downloads/PyExam-Setup.exe in the project folder "
+                f"(or set [installer] path in config.server.ini). Checked: {tried}",
+            )
         return FileResponse(
             path,
             media_type="application/octet-stream",
@@ -133,8 +136,15 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     @app.get("/api/download/status")
     def download_status(request: Request):
+        path = _installer_file()
         url = _installer_download_url(request)
-        return {"available": bool(url), "url": url, "version": __version__}
+        return {
+            "available": bool(url),
+            "url": url,
+            "version": __version__,
+            "file": str(path) if path else None,
+            "checked_paths": [str(p) for p in installer_search_paths()],
+        }
 
     @app.get("/api/download/pyexam-setup.exe", include_in_schema=False)
     def download_installer_api():

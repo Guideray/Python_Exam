@@ -145,6 +145,34 @@ def _apply_ini() -> None:
     INSTALLER_EXE_PATH = _resolve_path(inst) if inst else None
 
 
+def installer_search_paths() -> list[Path]:
+    """Paths checked in order for PyExam-Setup.exe (first existing file wins)."""
+    root = app_root()
+    out: list[Path] = []
+    if INSTALLER_EXE_PATH:
+        out.append(INSTALLER_EXE_PATH)
+    out.extend([
+        root / "downloads" / "PyExam-Setup.exe",
+        root / "dist" / "PyExam-Setup.exe",
+        DATA_DIR / "PyExam-Setup.exe",
+    ])
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for p in out:
+        r = p.resolve()
+        if r not in seen:
+            seen.add(r)
+            unique.append(r)
+    return unique
+
+
+def resolve_installer_file() -> Path | None:
+    for p in installer_search_paths():
+        if p.is_file():
+            return p
+    return None
+
+
 _apply_ini()
 
 SHELL_CONFIG_PATH = app_root() / "pyexam.json"
