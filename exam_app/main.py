@@ -26,9 +26,25 @@ def _http(url: str, data: dict | None = None, token: str = "", timeout: float = 
 
 def server_alive(url: str) -> bool:
     try:
-        return _http(url + "/api/ping", timeout=2).get("app") == "pyexam"
+        return _http(url + "/api/ping", timeout=4).get("app") == "pyexam"
     except Exception:
         return False
+
+
+def resolve_server_url(configured: str) -> tuple[str | None, str]:
+    """Return (base_url, error_reason). Tries configured URL; http fallback if https TLS is broken."""
+    base = (configured or "").strip().rstrip("/")
+    if not base:
+        return None, ""
+    if server_alive(base):
+        return base, ""
+    reason = "This computer cannot reach the test server."
+    if base.startswith("https://"):
+        http_try = "http://" + base[len("https://") :]
+        if http_try != base and server_alive(http_try):
+            return http_try, ""
+        reason += " (Secure connection failed — use http:// or fix the server certificate.)"
+    return None, reason
 
 
 _PAGE_STYLE = """<style>
@@ -154,6 +170,8 @@ class Shell:
         self._on_unlock = None
         self._connect_lock = threading.Lock()
         self._server_proc = None
+        self._run_on_ui = None
+        self._nav_timer = None
 
     # ---- called from JS
     def bind_session(self, token):
@@ -184,7 +202,7 @@ class Shell:
         return True
 
     def retry(self):
-        threading.Thread(target=self._connect, daemon=True).start()
+        self._schedule_connect()
         return True
 
     def exit_app(self):
@@ -316,18 +334,56 @@ class Shell:
             time.sleep(0.15)
         return None
 
+    def _schedule_connect(self) -> None:
+        if self._run_on_ui:
+            threading.Thread(target=self._connect, name="pyexam-connect", daemon=True).start()
+
+    def _cancel_nav_timer(self) -> None:
+        t = self._nav_timer
+        self._nav_timer = None
+        if t is not None:
+            t.cancel()
+
+    def _ui_show_status(self, message: str) -> None:
+        if not self._run_on_ui or not self._window:
+            return
+        js = "document.querySelector('.box p')&&(document.querySelector('.box p').textContent=" + json.dumps(message) + ")"
+        self._run_on_ui(lambda: self._window.evaluate_js(js))
+
+    def _ui_open(self, url: str | None, reason: str) -> None:
+        if not self._run_on_ui or not self._window:
+            return
+
+        def apply() -> None:
+            self._cancel_nav_timer()
+            if url:
+                self._server = url
+                self._window.load_url(url + "/exam/")
+                nav_deadline = threading.Timer(35.0, self._on_nav_timeout)
+                self._nav_timer = nav_deadline
+                nav_deadline.start()
+            else:
+                self._window.load_html(OFFLINE_PAGE.replace("__REASON__", reason or "No server is available."))
+
+        self._run_on_ui(apply)
+
+    def _on_nav_timeout(self) -> None:
+        self._nav_timer = None
+        self._ui_open(
+            None,
+            "The test page took too long to open. Check network or ask the invigilator.",
+        )
+
     def _connect(self):
-        """Find or start the server, then show the test page."""
+        """Find the server (background), then open the exam page on the UI thread."""
         if not self._connect_lock.acquire(blocking=False):
             return
         try:
+            self._ui_show_status("Connecting to the test server…")
             reason = ""
             url = None
             if self._configured:
-                if server_alive(self._configured):
-                    url = self._configured
-                else:
-                    reason = "This computer cannot reach the test server."
+                url, reason = resolve_server_url(self._configured)
             elif self._dev_local:
                 from .server import find_running
                 url = self._server if self._server and server_alive(self._server) else find_running()
@@ -342,11 +398,11 @@ class Shell:
                     if is_frozen()
                     else "Start the server (or pass --server) before opening PyExam."
                 )
-            if url:
-                self._server = url
-                self._window.load_url(url + "/exam/")
-            else:
-                self._window.load_html(OFFLINE_PAGE.replace("__REASON__", reason))
+            if url and url != self._configured:
+                self._configured = url
+                from .config import save_shell_config
+                save_shell_config({"server_url": url})
+            self._ui_open(url, reason)
         finally:
             self._connect_lock.release()
 
@@ -429,6 +485,8 @@ def main(argv=None) -> None:
         except Exception:
             pass
 
+    shell._run_on_ui = on_window_thread
+
     def native_hwnd():
         return state.get("hwnd")  # read on the window thread; never touch the window from the guard thread
 
@@ -486,10 +544,15 @@ def main(argv=None) -> None:
 
     window.events.closed += hard_exit  # end at once: reopening the app right away must always work
 
+    def on_loaded():
+        shell._cancel_nav_timer()
+
+    window.events.loaded += on_loaded
+
     def on_started():
         if kiosk:
             guard.start()  # idle until the test starts
-        shell._connect()
+        shell._schedule_connect()
 
     webview.start(on_started, private_mode=True, debug=False, gui="edgechromium" if sys.platform == "win32" else None)
     # The window is gone: end at once (and take the background server with us) so that opening the
