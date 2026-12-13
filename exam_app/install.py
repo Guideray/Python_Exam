@@ -247,6 +247,11 @@ def uninstall(argv: list[str]) -> None:
 
     remove_shortcuts(layout)
     unregister(layout)
+    try:
+        from .lockdown import SystemLock
+        SystemLock.restore_leftovers()  # never leave Task Manager turned off
+    except Exception:
+        pass
 
     # This program is running from the folder being removed, so a small helper deletes it after we exit.
     if remove_data:

@@ -804,10 +804,10 @@ function logEvent(type, detail = "") {
   if (!token || !onExam()) return Promise.resolve(null);
   return api("event", { type, detail }).then(afterViolation).catch(() => null);
 }
-window.reportBlocked = (name) => {  // called by the desktop shell; the key was stopped, so it is not a warning
+window.reportBlocked = (name) => {  // called by the desktop shell: a blocked key, or a gesture/window it undid at once (recorded, not a warning)
   if (!onExam()) return;
   const now = Date.now();
-  if (now - (S.lastBlockedToast || 0) > 4000) { toast(`${name} is turned off during the test.`); S.lastBlockedToast = now; }
+  if (now - (S.lastBlockedToast || 0) > 4000) { toast(`${name} is not allowed during the test. You can leave only by finishing the test.`, "bad"); S.lastBlockedToast = now; }
   logEvent("blocked_shortcut", name);
 };
 

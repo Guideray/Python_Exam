@@ -1,10 +1,16 @@
-"""Windows lockdown: block escape shortcuts and keep the exam window in front.
+"""Windows lockdown while a test is in progress.
 
-Limits (by Windows design, no user-mode app can change these):
-  * Ctrl+Alt+Del and Win+L are handled by Windows itself and cannot be blocked.
-  * A user with admin rights / Task Manager access could kill the process.
-    If that happens the session stays 'in_progress' and resumes (with the same
-    deadline) the next time the student logs in, and the DB shows the gap.
+* KeyboardBlocker swallows the shortcuts used to leave the app (Win, Alt+Tab, Ctrl+Esc, ...).
+* ForegroundGuard keeps the exam window in front. Touchpad and touch-screen gestures (three/four-finger
+  swipes for Task View, other desktops or the desktop, edge swipes) are handled by Windows before any app
+  sees them, so they cannot be blocked; the guard closes Task View / Start / panels at once, pulls the
+  exam back within about a tenth of a second, and empties the clipboard so nothing copied elsewhere can
+  be pasted into the test.
+* SystemLock turns off Task Manager for this Windows user during the test (so the app cannot be ended from
+  Ctrl+Alt+Del), and always puts it back afterwards, also after a crash (restore_leftovers on next start).
+
+Limits (by Windows design): Ctrl+Alt+Del itself and Win+L cannot be blocked; signing out or switching off
+the PC ends the app. The test then stays in progress on the server and continues with the same deadline.
 """
 
 from __future__ import annotations
@@ -55,6 +61,10 @@ if IS_WINDOWS:
     user32.IsIconic.argtypes = [wt.HWND]
     user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
     user32.BringWindowToTop.argtypes = [wt.HWND]
+    user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+    user32.keybd_event.argtypes = [wt.BYTE, wt.BYTE, wt.DWORD, ctypes.c_size_t]
+    user32.OpenClipboard.argtypes = [wt.HWND]
+    user32.OpenClipboard.restype = wt.BOOL
     kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
     kernel32.GetModuleHandleW.restype = wt.HMODULE
     kernel32.GetCurrentThreadId.restype = wt.DWORD
@@ -154,21 +164,63 @@ class KeyboardBlocker:
         self._events.put(None)
 
 
+# Windows' own overlays that a key press or gesture opens on top of the exam (Task View, Alt+Tab, Start,
+# search, notification/quick-settings panels, taskbar, desktop). Escape closes the ones that are menus.
+SHELL_CLASSES = {
+    "XamlExplorerHostIslandWindow": "Task View",   # Windows 11 Task View / app switcher (3-finger swipe up)
+    "MultitaskingViewFrame": "Task View",          # Windows 10
+    "TaskSwitcherWnd": "Task View",
+    "Windows.UI.Core.CoreWindow": "Start or a Windows panel",
+    "ControlCenterWindow": "Quick settings",
+    "Shell_TrayWnd": "Taskbar",
+    "Shell_SecondaryTrayWnd": "Taskbar",
+    "NotifyIconOverflowWindow": "Taskbar",
+    "TopLevelWindowForOverflowXamlIsland": "Taskbar",
+    "Progman": "Desktop",                          # 4-finger swipe down / show desktop
+    "WorkerW": "Desktop",
+}
+
+
+def window_class(hwnd) -> str:
+    if not (IS_WINDOWS and hwnd):
+        return ""
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buf, 256)
+    return buf.value
+
+
+def clear_clipboard() -> bool:
+    """Empty the Windows clipboard (text copied outside the test must not get into it)."""
+    if not IS_WINDOWS:
+        return False
+    for _ in range(5):  # another program may hold it for a moment
+        if user32.OpenClipboard(None):
+            try:
+                return bool(user32.EmptyClipboard())
+            finally:
+                user32.CloseClipboard()
+        time.sleep(0.02)
+    return False
+
+
 class ForegroundGuard:
-    """Keeps the exam window topmost and focused; brings it back if something steals focus."""
+    """Keeps the exam window topmost and focused; brings it back at once if anything else comes in front."""
 
     HWND_TOPMOST = wt.HWND(-1)
     SWP_FLAGS = 0x0001 | 0x0002 | 0x0040  # NOSIZE | NOMOVE | SHOWWINDOW
     GA_ROOTOWNER = 3
 
-    def __init__(self, window_title: str, should_run, on_tick=None, interval: float = 0.5, get_hwnd=None):
+    def __init__(self, window_title: str, should_run, on_tick=None, interval: float = 0.1, get_hwnd=None,
+                 on_away=None):
         self.title = window_title
         self.get_hwnd = get_hwnd
         self.should_run = should_run
         self.on_tick = on_tick
+        self.on_away = on_away  # called once per time away, with what was in front (e.g. "Task View")
         self.interval = interval
         self._stop = threading.Event()
         self._pid = os.getpid()
+        self._away = False
 
     def _ours(self, hwnd, fg) -> bool:
         if not fg:
@@ -178,6 +230,11 @@ class ForegroundGuard:
         pid = wt.DWORD()
         user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
         return pid.value == self._pid
+
+    @staticmethod
+    def _press_escape():
+        user32.keybd_event(VK_ESCAPE, 0, 0, 0)
+        user32.keybd_event(VK_ESCAPE, 0, 0x0002, 0)  # KEYEVENTF_KEYUP
 
     def _bring_back(self, hwnd, fg):
         cur = kernel32.GetCurrentThreadId()
@@ -193,6 +250,35 @@ class ForegroundGuard:
             if attached:
                 user32.AttachThreadInput(cur, other, False)
 
+    def check_once(self) -> None:
+        hwnd = None
+        if self.get_hwnd:
+            try:
+                hwnd = self.get_hwnd()
+            except Exception:
+                hwnd = None
+        hwnd = hwnd or user32.FindWindowW(None, self.title)
+        if not hwnd:
+            return
+        fg = user32.GetForegroundWindow()
+        if self._ours(hwnd, fg):
+            if self._away:  # back in the test: anything copied while away is thrown out
+                self._away = False
+                clear_clipboard()
+            return
+        what = SHELL_CLASSES.get(window_class(fg), "Another window")
+        if what in ("Task View", "Start or a Windows panel", "Quick settings"):
+            self._press_escape()  # close the overlay itself, not just cover it
+        self._bring_back(hwnd, fg)
+        clear_clipboard()
+        if not self._away:
+            self._away = True
+            if self.on_away:
+                try:
+                    self.on_away(what)
+                except Exception:
+                    pass
+
     def _loop(self):
         while not self._stop.wait(self.interval):
             if self.on_tick:
@@ -201,22 +287,71 @@ class ForegroundGuard:
                 except Exception:
                     pass
             if not IS_WINDOWS or not self.should_run():
+                self._away = False
                 continue
-            hwnd = None
-            if self.get_hwnd:
-                try:
-                    hwnd = self.get_hwnd()
-                except Exception:
-                    hwnd = None
-            hwnd = hwnd or user32.FindWindowW(None, self.title)
-            if not hwnd:
-                continue
-            fg = user32.GetForegroundWindow()
-            if not self._ours(hwnd, fg):
-                self._bring_back(hwnd, fg)
+            try:
+                self.check_once()
+            except Exception:
+                pass
 
     def start(self):
         threading.Thread(target=self._loop, name="fg-guard", daemon=True).start()
 
     def stop(self):
         self._stop.set()
+
+
+class SystemLock:
+    r"""Turns off Task Manager for this Windows user while a test is in progress (a per-user policy; needs no
+    admin rights), so the app cannot be ended from Ctrl+Alt+Del. What was there before is remembered under
+    HKCU\Software\PyExam\Lockdown and put back on unlock, or on the next start after a crash."""
+
+    POLICY_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\System"
+    STATE_KEY = r"Software\PyExam\Lockdown"
+    VALUE = "DisableTaskMgr"
+
+    @classmethod
+    def enable(cls) -> bool:
+        if not IS_WINDOWS:
+            return False
+        import winreg
+        try:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, cls.STATE_KEY) as st:
+                try:
+                    winreg.QueryValueEx(st, cls.VALUE)  # already remembered (still locked from before)
+                except FileNotFoundError:
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cls.POLICY_KEY) as k:
+                            before = int(winreg.QueryValueEx(k, cls.VALUE)[0])
+                    except (FileNotFoundError, OSError, ValueError):
+                        before = -1  # was not set
+                    winreg.SetValueEx(st, cls.VALUE, 0, winreg.REG_DWORD, before & 0xFFFFFFFF)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, cls.POLICY_KEY) as k:
+                winreg.SetValueEx(k, cls.VALUE, 0, winreg.REG_DWORD, 1)
+            return True
+        except OSError:
+            return False
+
+    @classmethod
+    def restore_leftovers(cls) -> None:
+        """Put Task Manager back exactly as it was before PyExam changed it (safe to call any time)."""
+        if not IS_WINDOWS:
+            return
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cls.STATE_KEY, 0,
+                                winreg.KEY_READ | winreg.KEY_SET_VALUE) as st:
+                before = int(winreg.QueryValueEx(st, cls.VALUE)[0])
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, cls.POLICY_KEY) as k:
+                    if before == 0xFFFFFFFF:
+                        try:
+                            winreg.DeleteValue(k, cls.VALUE)
+                        except FileNotFoundError:
+                            pass
+                    else:
+                        winreg.SetValueEx(k, cls.VALUE, 0, winreg.REG_DWORD, before)
+                winreg.DeleteValue(st, cls.VALUE)
+        except (FileNotFoundError, OSError, ValueError):
+            pass
+
+    disable = restore_leftovers

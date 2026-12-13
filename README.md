@@ -155,13 +155,17 @@ Use a relative path from the app folder or a full path such as `D:/PyExam/data/p
 - **Window:** a normal window before a test starts. While a test is in progress it is fullscreen, frameless and always on top, and closing is blocked until the test is finished.
 - **Blocked keys:** Win, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and Print Screen are blocked during a test and recorded (not counted as warnings). Reload, DevTools, zoom and the right-click menu are disabled.
 - **Focus:** really leaving the window counts as a warning (at most one per 5 seconds), and the window is pulled back to the front.
+- **Touchpad and touch gestures:** Windows handles three/four-finger swipes (Task View, other desktops, show desktop) and edge swipes itself, so no app can block them. During a test PyExam closes Task View, Start and Windows panels as soon as they open, pulls the test back within about 0.1 s, and records it in the activity log.
+- **Clipboard:** emptied when the test starts and every time anything else comes in front, so nothing copied outside the test can be pasted in.
+- **Task Manager:** turned off for that Windows user while a test is in progress (so PyExam can't be ended from Ctrl+Alt+Del), and turned back on when the test ends, when PyExam closes, on the next start after a crash, and on uninstall.
+- **Only way out:** finishing the test. Closing the window is blocked; the invigilator can still close it with `Ctrl+Shift+F12` and the exit password.
 - **Paste:** text from outside the test is blocked. Text copied inside the test can be pasted.
 - **Timer:** the server's clock decides. When time runs out the test is submitted automatically, even if the PC is switched off.
 - **Crash or restart:** the candidate opens PyExam again and continues with the same deadline. A second copy of the session gets signed out.
 - **Invigilator exit:** `Ctrl+Shift+F12` and the exit password. If the server can't be reached, the local password in `pyexam.json` works (default `admin123`).
 - **Code runner:** student code runs in a separate process with a time limit and an output limit. File access outside its own folder, starting processes, networking and ctypes are blocked. Errors come back instantly as a short traceback. Missing `input()` data gets a hint.
 
-**Limits:** Windows does not let any app block `Ctrl+Alt+Del` or `Win+L`. Run candidates under accounts **without admin rights**. The code runner's guard is strong but it is not a jail: for untrusted users, also run the server under a low-privilege Windows account.
+**Limits:** Windows does not let any app block `Ctrl+Alt+Del`, `Win+L` or signing out; signing out or switching off ends PyExam, and the test continues with the same deadline when it is opened again. Run candidates under accounts **without admin rights**. The code runner's guard is strong but it is not a jail: for untrusted users, also run the server under a low-privilege Windows account.
 
 ## Tests
 

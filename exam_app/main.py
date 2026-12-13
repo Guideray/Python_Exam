@@ -452,6 +452,9 @@ def main(argv=None) -> None:
     if not acquire_or_focus("PyExamSecureTest", APP_TITLE):
         return  # already open: it was brought to the front
 
+    from .lockdown import SystemLock
+    SystemLock.restore_leftovers()  # if PyExam crashed or the PC was switched off during a test
+
     p = argparse.ArgumentParser(prog="PyExam")
     p.add_argument("--server", help="test server address, e.g. http://192.168.1.10:8000")
     p.add_argument("--dev", action="store_true", help="normal window without lockdown")
@@ -470,7 +473,7 @@ def main(argv=None) -> None:
 
     import webview
 
-    from .lockdown import ForegroundGuard, KeyboardBlocker
+    from .lockdown import ForegroundGuard, KeyboardBlocker, clear_clipboard
 
     kiosk = not a.dev
     shell = Shell(configured, kiosk, cfg, dev_local_server=a.dev and not configured)
@@ -514,7 +517,9 @@ def main(argv=None) -> None:
     def native_hwnd():
         return state.get("hwnd")  # read on the window thread; never touch the window from the guard thread
 
-    guard = ForegroundGuard(APP_TITLE, should_run=lambda: shell._locked, get_hwnd=native_hwnd)
+    # Gestures (3/4-finger swipes, edge swipes) cannot be blocked by any app: the guard undoes them at once.
+    guard = ForegroundGuard(APP_TITLE, should_run=lambda: shell._locked, get_hwnd=native_hwnd,
+                            on_away=lambda what: report_blocked(what))
 
     def sync_lock():
         """Make the computer match the wanted state (shell._locked). Every lock/unlock request runs this,
@@ -524,9 +529,12 @@ def main(argv=None) -> None:
             if want and state["blocker"] is None:
                 state["blocker"] = KeyboardBlocker(on_blocked=report_blocked)
                 state["blocker"].start()
+                SystemLock.enable()   # no Task Manager from Ctrl+Alt+Del during the test
+                clear_clipboard()     # nothing copied before the test can be pasted into it
             elif not want and state["blocker"] is not None:
                 state["blocker"].stop()
                 state["blocker"] = None
+                SystemLock.disable()
 
         def apply():  # runs on the window thread; reads the wanted state at that moment
             form = window.native
@@ -558,6 +566,7 @@ def main(argv=None) -> None:
     window.events.closing += lambda: not shell._locked  # returning False cancels the close (test in progress)
 
     def hard_exit():
+        SystemLock.disable()
         if shell._server_proc is not None:
             try:
                 shell._server_proc.terminate()
@@ -578,6 +587,7 @@ def main(argv=None) -> None:
     webview.start(on_started, private_mode=True, debug=False, gui="edgechromium" if sys.platform == "win32" else None)
     # The window is gone: end at once (and take the background server with us) so that opening the
     # app again right away always works, instead of waiting for slow library clean-up.
+    SystemLock.disable()
     if shell._server_proc is not None:
         try:
             shell._server_proc.terminate()

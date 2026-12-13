@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -359,3 +360,40 @@ def test_stale_published_installer_is_replaced(tmp_path, monkeypatch):
     assert installer_asset.ensure_installer_available() == dst
     assert dst.read_bytes().startswith(b"new")
 
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_task_manager_lock_is_always_put_back(monkeypatch):
+    import winreg
+
+    from exam_app.lockdown import SystemLock
+    base = r"Software\PyExamTest\Lock"
+    monkeypatch.setattr(SystemLock, "POLICY_KEY", base + r"\Policy")
+    monkeypatch.setattr(SystemLock, "STATE_KEY", base + r"\State")
+
+    def value():
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SystemLock.POLICY_KEY) as k:
+                return winreg.QueryValueEx(k, "DisableTaskMgr")[0]
+        except FileNotFoundError:
+            return None
+    try:
+        assert value() is None
+        assert SystemLock.enable() and value() == 1
+        SystemLock.enable()                      # locking twice keeps the original "not set"
+        SystemLock.restore_leftovers()           # e.g. next start after a crash
+        assert value() is None
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SystemLock.POLICY_KEY) as k:
+            winreg.SetValueEx(k, "DisableTaskMgr", 0, winreg.REG_DWORD, 0)
+        SystemLock.enable(); SystemLock.disable()
+        assert value() == 0                      # an existing setting is put back as it was
+    finally:
+        for sub in (r"\Policy", r"\State", ""):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base + sub)
+            except OSError:
+                pass
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\PyExamTest")
+        except OSError:
+            pass
