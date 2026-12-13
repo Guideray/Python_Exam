@@ -19,6 +19,7 @@ ACTIVE_PROFILE = "dev"
 DATA_DIR: Path
 DB_PATH: Path
 INSTALLER_EXE_PATH: Path | None = None
+INSTALLER_FETCH_URL = ""
 DEFAULT_PORT = 8000
 SERVER_BIND_HOST = "127.0.0.1"
 
@@ -114,7 +115,7 @@ def _load_ini() -> ConfigParser:
 
 
 def _apply_ini() -> None:
-    global ACTIVE_PROFILE, DATA_DIR, DB_PATH, INSTALLER_EXE_PATH, DEFAULT_PORT, SERVER_BIND_HOST
+    global ACTIVE_PROFILE, DATA_DIR, DB_PATH, INSTALLER_EXE_PATH, INSTALLER_FETCH_URL, DEFAULT_PORT, SERVER_BIND_HOST
     load_env_file()
     cp = _load_ini()
     ACTIVE_PROFILE = cp.get("pyexam", "profile", fallback="dev")
@@ -143,6 +144,12 @@ def _apply_ini() -> None:
         except NoSectionError:
             inst = ""
     INSTALLER_EXE_PATH = _resolve_path(inst) if inst else None
+    try:
+        INSTALLER_FETCH_URL = cp.get("installer", "fetch_url", fallback="").strip()
+    except NoSectionError:
+        INSTALLER_FETCH_URL = ""
+    if not INSTALLER_FETCH_URL:
+        INSTALLER_FETCH_URL = os.environ.get("PYEXAM_INSTALLER_FETCH_URL", "").strip()
 
 
 def installer_search_paths() -> list[Path]:

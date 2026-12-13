@@ -1,9 +1,8 @@
-Put PyExam-Setup.exe here (build on Windows with build.ps1, then upload to the server).
+build.ps1 on Windows copies dist\PyExam-Setup.exe here automatically.
 
-  downloads/PyExam-Setup.exe
+Deploy to Linux:
+  scp downloads/PyExam-Setup.exe user@server:~/projects/Python_Exam/downloads/
 
-Download link for lab PCs:
+Or rsync the whole project after build. The server also uses dist/PyExam-Setup.exe if downloads/ is empty.
 
-  https://YOUR-SERVER/api/download/pyexam-setup.exe
-
-Restart uvicorn after copying the file.
+Download link: https://YOUR-SERVER/api/download/pyexam-setup.exe

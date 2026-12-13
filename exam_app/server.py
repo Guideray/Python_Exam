@@ -64,6 +64,10 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     admin.ensure_default_admin()
     store.seed_sample()
 
+    from .installer_asset import ensure_installer_available
+
+    ensure_installer_available()
+
     @asynccontextmanager
     async def lifespan(_app):
         async def sweeper():
