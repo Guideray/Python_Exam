@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/shared/pyexam-icon.png">
+<title>PyExam Admin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="admin.css?v=__V__">
+</head>
+<body>
+
+<div id="login-view" class="login-view" hidden>
+  <form class="login-box" id="login-form" autocomplete="off">
+    <div class="brand big"><img class="logo" src="/shared/pyexam-icon.png" alt=""> PyExam <span class="tag">Admin</span></div>
+    <p class="muted">Sign in to manage tests, questions and results.</p>
+    <label>Username<input id="lg-user" required autofocus></label>
+    <label>Password<input id="lg-pass" type="password" required></label>
+    <div class="error" id="lg-error"></div>
+    <button class="btn primary wide" type="submit">Sign in</button>
+    <p class="muted small center" id="first-hint" hidden>First sign-in: username <b>admin</b>, password <b>admin123</b>. You will be asked to change it.</p>
+  </form>
+</div>
+
+<div id="app-view" class="app" hidden>
+  <aside class="sidebar">
+    <div class="brand"><img class="logo" src="/shared/pyexam-icon.png" alt=""> PyExam <span class="tag">Admin</span></div>
+    <nav>
+      <a href="#/" data-nav="dashboard"><i data-icon="grid"></i>Dashboard</a>
+      <a href="#/exams" data-nav="exams"><i data-icon="edit"></i>Tests &amp; questions</a>
+      <a href="#/results" data-nav="results"><i data-icon="chart"></i>Results &amp; live</a>
+      <a href="#/candidates" data-nav="candidates"><i data-icon="users"></i>Candidates</a>
+      <a href="#/settings" data-nav="settings"><i data-icon="settings"></i>Settings</a>
+    </nav>
+    <div class="side-foot">
+      <div class="muted small">Signed in as <b id="me-name"></b></div>
+      <button class="btn ghost small" id="btn-logout">Sign out</button>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="banner warn" id="pw-banner" hidden>
+      You are using a default password. <a href="#/settings">Change it in Settings</a> before running a real test.
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="modal" hidden>
+  <div class="modal" id="modal-box"></div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="/shared/icons.js?v=__V__"></script>
+<script src="/shared/md.js?v=__V__"></script>
+<script src="/vendor/monaco/vs/loader.js"></script>
+<script src="admin.js?v=__V__"></script>
+</body>
+</html>

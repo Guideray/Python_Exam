@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/shared/pyexam-icon.png">
+<title>PyExam Secure Test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css?v=__V__">
+</head>
+<body>
+
+<!-- Loading -->
+<section id="screen-loading" class="screen active">
+  <div class="loader"><div class="spinner"></div><p id="loading-text">Connecting to the test server…</p></div>
+</section>
+
+<!-- Login -->
+<section id="screen-login" class="screen">
+  <div class="start">
+    <div class="start-left">
+      <div class="brand"><img class="logo" src="/shared/pyexam-icon.png" alt=""> PyExam <span class="badge"><i data-icon="lock"></i>Secure mode</span></div>
+      <div class="start-intro">
+        <p class="eyebrow">Python assessment</p>
+        <h1 id="login-title">Python Test</h1>
+        <p class="desc" id="login-desc" hidden></p>
+        <div class="facts" id="login-facts"></div>
+      </div>
+      <div class="rules">
+        <h2>Before you begin</h2>
+        <ol class="instructions" id="login-instructions"></ol>
+      </div>
+    </div>
+
+    <div class="start-right">
+      <!-- First start: who uses this computer (normally already entered during installation) -->
+      <form class="signin" id="profile-form" autocomplete="off" hidden>
+        <h2>Welcome to PyExam</h2>
+        <p class="muted">Enter your details once. Your tests are matched to your email.</p>
+        <label>Full name<input id="pf-name" maxlength="80" required spellcheck="false" placeholder="e.g. Priya Sharma"></label>
+        <label>Email<input id="pf-email" type="email" maxlength="120" required spellcheck="false" placeholder="e.g. priya@example.com"></label>
+        <div class="error" id="pf-error"></div>
+        <button type="submit" class="btn primary big" id="btn-profile">Continue<i data-icon="arrow-right"></i></button>
+      </form>
+
+      <!-- The person's own tests -->
+      <div class="mytests" id="mytests" hidden>
+        <div class="me">
+          <span class="avatar" id="me-initials"></span>
+          <div class="me-text"><b id="me-name"></b><span id="me-email"></span></div>
+          <button class="linkbtn" id="btn-not-me" type="button">Not you?</button>
+        </div>
+        <div class="mt-head"><h2>Your tests</h2><span class="mt-clock" id="mt-clock"></span></div>
+        <div class="mt-list" id="mt-list" tabindex="-1"></div>
+        <form class="mt-start" id="login-form" autocomplete="off">
+          <label id="code-wrap" hidden>Access code<input id="in-code" maxlength="50" spellcheck="false" placeholder="Given by the invigilator"></label>
+          <label class="check" id="agree-wrap"><input type="checkbox" id="in-agree"> I have read the instructions and I am ready to start.</label>
+          <div class="error" id="login-error"></div>
+          <button type="submit" class="btn primary big" id="btn-start">Start test<i data-icon="arrow-right"></i></button>
+          <p class="lock-note" id="lock-note">Once started, this window stays full screen and locked until you finish.</p>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Exam -->
+<section id="screen-exam" class="screen">
+  <header class="topbar">
+    <div class="tb-left">
+      <img class="logo" src="/shared/pyexam-icon.png" alt="">
+      <span class="exam-title" id="exam-title"></span>
+    </div>
+    <div class="tb-mid">
+      <nav class="qnav" id="qnav" aria-label="Questions"></nav>
+      <span class="qprogress" id="qprogress"></span>
+    </div>
+    <div class="tb-right">
+      <span class="student"><i data-icon="user"></i><span id="student-label"></span></span>
+      <span class="pill save-state good" id="save-state"><i data-icon="cloud-check"></i><span>Saved</span></span>
+      <span class="pill violations" id="violations" title="Leaving the window, blocked shortcuts and outside pastes are counted as warnings"><i data-icon="alert"></i><span id="violations-text">0 warnings</span></span>
+      <span class="timer" id="timer-box" title="Time left"><i data-icon="clock"></i><span id="timer">--:--</span></span>
+      <button class="btn danger" id="btn-finish"><i data-icon="flag"></i>Finish test</button>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <aside class="question-pane" id="question-pane">
+      <div class="q-head">
+        <div class="q-meta"><span id="q-number"></span><span class="pill" id="q-points"></span><span class="pill" id="q-best"></span></div>
+        <h2 id="q-title"></h2>
+      </div>
+      <div class="q-body md" id="q-desc"></div>
+      <div class="q-samples" id="q-samples"></div>
+      <div class="mcq" id="q-mcq" hidden></div>
+    </aside>
+
+    <div class="resizer v" id="resizer-v"></div>
+
+    <section class="code-pane">
+      <div class="editor-toolbar">
+        <span class="file-tab">main.py</span>
+        <div class="spacer"></div>
+        <button class="btn ghost small" id="btn-reset" title="Restore the starter code"><i data-icon="reset"></i>Reset</button>
+        <button class="btn small" id="btn-run" title="Run with your own input (Ctrl+Enter)"><i data-icon="play"></i>Run</button>
+        <button class="btn small" id="btn-samples" title="Check the visible examples"><i data-icon="list-checks"></i>Run samples</button>
+        <button class="btn primary small" id="btn-submit" title="Grade against all tests (Ctrl+Shift+Enter)"><i data-icon="send"></i>Submit answer</button>
+      </div>
+      <div class="editor" id="editor"></div>
+      <div class="resizer h" id="resizer-h"></div>
+      <div class="console" id="console">
+        <div class="console-tabs">
+          <button class="ctab active" data-tab="output">Output</button>
+          <button class="ctab" data-tab="input">Input</button>
+          <button class="ctab" data-tab="tests">Test results <span id="tests-badge"></span></button>
+          <div class="spacer"></div>
+          <span class="muted small" id="run-status"></span>
+        </div>
+        <div class="console-body">
+          <pre class="ctab-panel active" id="panel-output"><span class="muted">Press Run (Ctrl+Enter) to execute your code.</span></pre>
+          <div class="ctab-panel" id="panel-input">
+            <textarea id="stdin" spellcheck="false" placeholder="Type the input your program reads with input(), one value per line."></textarea>
+          </div>
+          <div class="ctab-panel" id="panel-tests"><span class="muted">Run samples or submit to see test results.</span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div class="focus-warning" id="focus-warning" hidden>You left the exam window. This has been recorded.</div>
+</section>
+
+<!-- Result -->
+<section id="screen-result" class="screen">
+  <div class="result-wrap">
+    <div class="login-card result-card">
+      <div class="brand"><img class="logo" src="/shared/pyexam-icon.png" alt=""> PyExam</div>
+      <h1 id="result-heading">Test submitted</h1>
+      <p class="muted" id="result-sub"></p>
+      <div class="score-big" id="result-score"></div>
+      <div class="result-list" id="result-list" tabindex="0"><table class="result-table" id="result-table"></table></div>
+      <p class="muted small">Your answers, every run and the activity log have been saved.</p>
+      <div class="result-actions">
+        <button class="btn big" id="btn-home"><i data-icon="list-checks"></i>My tests</button>
+        <button class="btn primary big" id="btn-exit"><i data-icon="log-out"></i>Exit</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Modals -->
+<div class="modal-backdrop" id="modal-finish" hidden>
+  <div class="modal">
+    <h3>Finish the test?</h3>
+    <p class="muted">After finishing you cannot change your answers. Code you never submitted is graded automatically.</p>
+    <table class="result-table" id="finish-summary"></table>
+    <div class="modal-actions">
+      <button class="btn ghost" id="btn-finish-cancel">Keep working</button>
+      <button class="btn danger" id="btn-finish-confirm"><i data-icon="send"></i>Finish and submit</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-admin" hidden>
+  <div class="modal small-modal">
+    <h3>Invigilator exit</h3>
+    <p class="muted">Closes the app. An unfinished test stays saved and resumes at the next sign-in.</p>
+    <input type="password" id="admin-pw" placeholder="Invigilator exit password">
+    <div class="error" id="admin-error"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" id="btn-admin-cancel">Cancel</button>
+      <button class="btn danger" id="btn-admin-ok">Close app</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-profile" hidden>
+  <form class="modal small-modal" id="np-form" autocomplete="off">
+    <h3>Change the person on this computer</h3>
+    <p class="muted">Only the invigilator can change this.</p>
+    <label>Full name<input id="np-name" maxlength="80" required spellcheck="false"></label>
+    <label>Email<input id="np-email" type="email" maxlength="120" required spellcheck="false"></label>
+    <label>Invigilator password<input id="np-pw" type="password"></label>
+    <div class="error" id="np-error"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="np-cancel">Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<div class="offline" id="offline" hidden><i data-icon="wifi-off"></i>Connection lost. Reconnecting… your work is safe on this screen.</div>
+
+<script src="/shared/icons.js?v=__V__"></script>
+<script src="/shared/md.js?v=__V__"></script>
+<script src="/vendor/monaco/vs/loader.js"></script>
+<script src="app.js?v=__V__"></script>
+</body>
+</html>

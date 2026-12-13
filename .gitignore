@@ -1,0 +1,10 @@
+build/
+dist/
+data/
+.venv/
+__pycache__/
+*.pyc
+*.spec
+pyexam.json
+.env
+*.egg-info/

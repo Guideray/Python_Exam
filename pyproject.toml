@@ -1,0 +1,26 @@
+[project]
+name = "pyexam"
+version = "2.0.0"
+description = "Locked-down desktop Python testing platform with a FastAPI admin portal"
+requires-python = ">=3.10"
+dependencies = ["fastapi>=0.115", "uvicorn>=0.30", "pywebview>=5.0", "openpyxl>=3.1"]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx", "pyinstaller"]
+
+[project.scripts]
+pyexam-server = "exam_app.server:main"
+
+[project.gui-scripts]
+pyexam-admin = "exam_app.admin_app:main"
+pyexam = "exam_app.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["exam_app"]
+
+[tool.setuptools.package-data]
+exam_app = ["sample_exam.json", "web/**/*"]

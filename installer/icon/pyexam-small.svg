@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- 16-32 px: bold "Py" straight on the deep blue tile, plus the green badge -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2F5BEA"/><stop offset=".5" stop-color="#1739B8"/><stop offset="1" stop-color="#0A1D6B"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="256" height="256" rx="52" fill="url(#tile)"/>
+  <text x="22" y="170" font-family="Segoe UI Black, Segoe UI, Arial Black, sans-serif" font-weight="900" font-size="168" letter-spacing="-10">
+    <tspan fill="#FFFFFF">P</tspan><tspan fill="#FFD43B">y</tspan></text>
+  <circle cx="196" cy="196" r="54" fill="#10B981" stroke="#0A1D6B" stroke-width="12"/>
+  <path d="M171 198l17 17 32-34" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

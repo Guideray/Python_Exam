@@ -1,0 +1,282 @@
+"""End-to-end checks for the runner, the candidate API and the admin API.
+
+    .venv\\Scripts\\python -m pytest tests -q
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from exam_app import runner  # noqa: E402
+from exam_app.config import SAMPLE_EXAM_PATH  # noqa: E402
+from exam_app.server import create_app  # noqa: E402
+
+
+# ------------------------------------------------------------------ runner
+def test_sample_exam_reference_solutions_pass():
+    exam = json.loads(SAMPLE_EXAM_PATH.read_text(encoding="utf-8"))
+    for q in exam["questions"]:
+        if q["type"] == "code":
+            g = runner.grade(q["reference_solution"], q["tests"])
+            assert g["passed"] == g["total"], (q["title"], g)
+
+
+@pytest.mark.parametrize("code,stdin,expect_in_err", [
+    ('# a\n print("madhu")', "", "IndentationError"),            # the bug report: must NOT time out
+    ("a = int(input())\nprint(a)", "", "Hint: your program called input()"),
+    ("print(1/0)", "", "ZeroDivisionError"),
+    ("open(r'C:/Windows/win.ini').read()", "", "not allowed"),
+    ("import os; os.system('echo hi')", "", "not allowed"),
+    ("import socket; socket.create_connection(('example.com', 80))", "", "not allowed"),
+])
+def test_errors_return_fast_with_message(code, stdin, expect_in_err):
+    r = runner.run_code(code, stdin, timeout=5)
+    assert not r["timed_out"], r
+    assert r["duration_ms"] < 4000
+    assert expect_in_err in r["stderr"]
+
+
+def test_ok_and_timeout_and_files_in_own_folder():
+    assert runner.run_code('print("madhu")')["stdout"] == "madhu\n"
+    assert runner.run_code("open('f.txt','w').write('x'); print(open('f.txt').read())")["stdout"] == "x\n"
+    assert runner.run_code("while True: pass", timeout=1)["timed_out"]
+
+
+# --------------------------------------------------------------------- api
+@pytest.fixture()
+def client(tmp_path):
+    return TestClient(create_app(tmp_path / "t.db"))
+
+
+def admin_login(c):
+    assert c.post("/admin/api/login", json={"username": "admin", "password": "admin123"}).status_code == 200
+
+
+def test_admin_builds_exam_and_candidate_takes_it(client):
+    c = client
+    assert c.get("/admin/api/exams").status_code == 401
+    admin_login(c)
+    exam_id = c.post("/admin/api/exams", json={"title": "Quiz", "duration_minutes": 10}).json()["id"]
+    # activating an empty exam is refused
+    assert c.post(f"/admin/api/exams/{exam_id}/active", json={"active": True}).status_code == 400
+    code_q = c.post(f"/admin/api/exams/{exam_id}/questions", json={
+        "type": "code", "title": "Double", "points": 10, "starter_code": "n = int(input())\n",
+        "tests": [{"input": "2", "expected": "4"}, {"input": "5", "expected": "10", "hidden": True}]}).json()["id"]
+    mcq_q = c.post(f"/admin/api/exams/{exam_id}/questions", json={
+        "type": "mcq", "title": "2+2", "points": 4, "options": ["3", "4", "5"], "correct": [1], "negative_points": 1}).json()["id"]
+    bad = c.post(f"/admin/api/exams/{exam_id}/questions", json={"type": "mcq", "title": "x", "options": ["a", "b"], "correct": []})
+    assert bad.status_code == 400
+    assert c.post(f"/admin/api/exams/{exam_id}/active", json={"active": True}).status_code == 200
+    fill = c.post("/admin/api/tools/outputs", json={"code": "print(int(input())*2)", "inputs": ["3"]}).json()
+    assert fill["results"][0]["stdout"].strip() == "6"
+
+    exams = c.get("/api/exams").json()["exams"]
+    assert any(e["id"] == exam_id for e in exams)
+    st = c.post("/api/login", json={"exam_id": exam_id, "name": "Asha Rao", "candidate_id": "e-1"}).json()
+    h = {"X-Session-Token": st["token"]}
+    assert '"correct"' not in json.dumps(st["questions"])          # answers never reach the browser
+    assert all("tests" not in q for q in st["questions"])            # hidden tests never reach the browser
+
+    wrong = c.post("/api/answer_mcq", headers=h, json={"qid": mcq_q, "choices": [0]})
+    assert wrong.status_code == 200
+    sub = c.post("/api/submit", headers=h, json={"qid": code_q, "code": "n = int(input())\nprint(n * 2)"}).json()
+    assert sub["passed"] == 2 and sub["best_score"] == 10
+    hidden = [r for r in sub["results"] if r["hidden"]][0]
+    assert "input" not in hidden and "expected" not in hidden
+    c.post("/api/event", headers=h, json={"type": "focus_lost", "detail": "test"})
+
+    # resume on another machine rotates the token
+    st2 = c.post("/api/login", json={"exam_id": exam_id, "name": "asha rao", "candidate_id": "E-1"}).json()
+    assert c.get("/api/state", headers=h).status_code == 401
+    h = {"X-Session-Token": st2["token"]}
+
+    res = c.post("/api/finish", headers=h, json={}).json()
+    assert res["screen"] == "result" and res["result"]["score"] == 9   # 10 - 1 (wrong MCQ)
+    assert c.post("/api/save_code", headers=h, json={"qid": code_q, "code": "x"}).status_code == 409
+    again = c.post("/api/login", json={"exam_id": exam_id, "name": "Asha Rao", "candidate_id": "E-1"})
+    assert again.status_code == 400
+
+    rows = c.get(f"/admin/api/exams/{exam_id}/results").json()["rows"]
+    assert rows[0]["warnings"] == 1 and rows[0]["score"] == 9
+    detail = c.get(f"/admin/api/sessions/{rows[0]['id']}").json()
+    assert any(e["type"] == "resumed" for e in detail["events"])
+    assert "E-1" in c.get(f"/admin/api/exams/{exam_id}/results.csv").text
+
+    # allow a retake
+    assert c.post(f"/admin/api/sessions/{rows[0]['id']}/reset").status_code == 200
+    assert c.post("/api/login", json={"exam_id": exam_id, "name": "Asha Rao", "candidate_id": "E-1"}).status_code == 200
+
+
+def test_unsubmitted_code_is_graded_at_finish(client):
+    c = client
+    exam_id = c.get("/api/exams").json()["exams"][0]["id"]
+    st = c.post("/api/login", json={"exam_id": exam_id, "name": "Bo Lee", "candidate_id": "B1"}).json()
+    h = {"X-Session-Token": st["token"]}
+    q = next(q for q in st["questions"] if q["title"] == "Sum of Two Numbers")
+    c.post("/api/save_code", headers=h, json={"qid": q["id"], "code": "print(int(input()) + int(input()))"})
+    assert c.post("/api/finish", headers=h, json={}).json()["result"]["score"] == 10
+
+
+def test_access_code_and_export_import(client):
+    c = client
+    admin_login(c)
+    exam_id = c.get("/admin/api/exams").json()["exams"][0]["id"]
+    exported = c.get(f"/admin/api/exams/{exam_id}/export").json()
+    new_id = c.post("/admin/api/exams/import", json={**exported, "access_code": "XY12"}).json()["id"]
+    c.post(f"/admin/api/exams/{new_id}/active", json={"active": True})
+    r = c.post("/api/login", json={"exam_id": new_id, "name": "Cy Do", "candidate_id": "C1", "access_code": "nope"})
+    assert r.status_code == 400
+    r = c.post("/api/login", json={"exam_id": new_id, "name": "Cy Do", "candidate_id": "C1", "access_code": "XY12"})
+    assert r.status_code == 200
+    assert c.post("/api/kiosk/verify_exit", json={"password": "admin123"}).json()["ok"] is True
+
+
+def test_question_data_stored_in_sqlite_only(client, tmp_path):
+    """Excel upload is parsed in memory; only the SQLite file should appear on disk."""
+    import base64
+
+    c = client
+    admin_login(c)
+    tpl = c.get("/admin/api/excel/template").content
+    c.post("/admin/api/excel/new-test", json={"file": base64.b64encode(tpl).decode(), "title": "SQLite only"})
+    assert {p.name for p in tmp_path.iterdir()} == {"t.db"}
+    with sqlite3.connect(tmp_path / "t.db") as con:
+        n = con.execute(
+            "SELECT COUNT(*) FROM questions q JOIN exams e ON e.id = q.exam_id WHERE e.title = ?",
+            ("SQLite only",),
+        ).fetchone()[0]
+    assert n >= 1
+
+
+def test_excel_template_import_and_export(client):
+    import base64
+    c = client
+    assert c.post("/admin/api/login", json={"username": "admin", "password": "admin123"}).status_code == 200
+    tpl = c.get("/admin/api/excel/template")
+    assert tpl.status_code == 200 and tpl.content[:2] == b"PK"
+    b64 = base64.b64encode(tpl.content).decode()
+    pv = c.post("/admin/api/excel/preview", json={"file": b64}).json()
+    assert pv["errors"] == [] and [q["type"] for q in pv["questions"]] == ["code", "code", "mcq", "mcq"]
+    new = c.post("/admin/api/excel/new-test", json={"file": b64, "title": "From Excel"}).json()
+    exam = c.get(f"/admin/api/exams/{new['id']}").json()
+    assert exam["title"] == "From Excel" and len(exam["questions"]) == 4
+    rev = next(q for q in exam["questions"] if q["title"] == "Reverse a word")
+    assert [t["expected"] for t in rev["tests"]] == ["olleh", "nohtyp", "a"]  # filled from the reference solution
+    mut = next(q for q in exam["questions"] if q["title"] == "Mutable types")
+    assert mut["correct"] == [0, 2] and mut["multiple"] and mut["negative_points"] == 0.5
+    # export -> import gives the same questions back
+    x = c.get(f"/admin/api/exams/{new['id']}/export.xlsx").content
+    again = c.post(f"/admin/api/exams/{new['id']}/excel/import", json={"file": base64.b64encode(x).decode()}).json()
+    assert again == {"added": 4, "errors": []}
+    assert c.get(f"/admin/api/exams/{new['id']}/results.xlsx").status_code == 200
+    bad = c.post("/admin/api/excel/preview", json={"file": base64.b64encode(b"nope").decode()})
+    assert bad.status_code == 400 and "Excel" in bad.json()["detail"]
+    # rows with problems are reported, the good ones still import
+    from openpyxl import load_workbook
+    import io
+    wb = load_workbook(io.BytesIO(tpl.content))
+    wb["MCQ questions"]["J2"] = "Z"
+    wb["Coding questions"]["G2"] = "999"  # wrong expected output: the reference solution disagrees
+    buf = io.BytesIO(); wb.save(buf)
+    pv = c.post("/admin/api/excel/preview", json={"file": base64.b64encode(buf.getvalue()).decode()}).json()
+    assert len(pv["questions"]) == 2 and len(pv["errors"]) == 2
+    assert any("row 2" in e and "MCQ" in e for e in pv["errors"])
+
+
+def test_only_really_leaving_counts_as_a_warning(client):
+    c = client
+    c.post("/admin/api/login", json={"username": "admin", "password": "admin123"})
+    exam_id = c.get("/api/exams").json()["exams"][0]["id"]
+    e = c.get(f"/admin/api/exams/{exam_id}").json()
+    e["max_violations"] = 2
+    assert c.put(f"/admin/api/exams/{exam_id}", json=e).status_code == 200
+    assert c.get(f"/admin/api/exams/{exam_id}").json()["max_violations"] == 2
+    tok = c.post("/api/login", json={"exam_id": exam_id, "name": "Asha Rao", "candidate_id": "W-1"}).json()["token"]
+    h = {"X-Session-Token": tok}
+    # blocked keys and blocked pastes changed nothing: recorded, never counted
+    for t in ["blocked_shortcut", "external_paste_blocked", "blocked_shortcut", "paste"]:
+        r = c.post("/api/event", headers=h, json={"type": t, "detail": "x"}).json()
+        assert r["violations"] == 0 and not r.get("finished")
+    # one real absence counts once, even if the window flickers several times right after
+    for _ in range(4):
+        r = c.post("/api/event", headers=h, json={"type": "focus_lost", "detail": "left"}).json()
+    assert r["violations"] == 1 and not r.get("finished")
+    assert c.get("/api/state", headers=h).json()["screen"] == "exam"
+    # a second real absence (after the flicker window) reaches the limit of 2 and ends the test, as configured
+    import exam_app.service as svc
+    svc.FOCUS_DEBOUNCE_SECONDS = 0
+    r = c.post("/api/event", headers=h, json={"type": "focus_lost", "detail": "left again"}).json()
+    svc.FOCUS_DEBOUNCE_SECONDS = 5
+    assert r["violations"] == 2 and r["finished"]
+
+
+def test_people_assigned_tests_and_schedule(client):
+    from datetime import datetime, timedelta, timezone
+    c = client
+    admin_login(c)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    iso = lambda d: d.isoformat().replace("+00:00", "Z")
+
+    # the person registers from the app (details given at install) and is saved in the database
+    assert c.post("/api/register", json={"name": "Ravi", "email": "bad"}).status_code == 400
+    me = c.post("/api/register", json={"name": "Ravi Kumar", "email": "Ravi@Example.com", "machine": "LAB-1"}).json()
+    assert me["email"] == "ravi@example.com"
+    people = c.get("/admin/api/candidates").json()["candidates"]
+    assert [(p["name"], p["email"], p["machine"]) for p in people] == [("Ravi Kumar", "ravi@example.com", "LAB-1")]
+    # registering again (same email) updates, never duplicates
+    c.post("/api/register", json={"name": "Ravi K", "email": "ravi@example.com"})
+    assert len(c.get("/admin/api/candidates").json()["candidates"]) == 1
+    # admin adds someone who has not installed the app yet
+    assert c.post("/admin/api/candidates", json={"name": "Meena", "email": "meena@example.com"}).status_code == 200
+    assert c.post("/admin/api/candidates", json={"name": "Meena", "email": "MEENA@example.com"}).status_code == 400
+
+    sample = c.get("/api/exams").json()["exams"][0]["id"]  # open to everyone, any time
+
+    def make(title, **extra):
+        eid = c.post("/admin/api/exams", json={"title": title, "duration_minutes": 60, **extra}).json()["id"]
+        c.post(f"/admin/api/exams/{eid}/questions", json={"type": "mcq", "title": "q", "options": ["a", "b"], "correct": [0]})
+        assert c.post(f"/admin/api/exams/{eid}/active", json={"active": True}).status_code == 200
+        return eid
+
+    only_meena = make("Only Meena", audience="invited", invites="meena@example.com")
+    later = make("Tomorrow", audience="invited", invites=["ravi@example.com"],
+                 starts_at=iso(now + timedelta(days=1)), ends_at=iso(now + timedelta(days=1, hours=2)))
+    closing = make("Closing soon", starts_at=iso(now - timedelta(hours=1)), ends_at=iso(now + timedelta(minutes=20)))
+    over = make("Yesterday", starts_at=iso(now - timedelta(days=1)), ends_at=iso(now - timedelta(hours=20)))
+    assert c.post("/admin/api/exams", json={"title": "x", "starts_at": iso(now), "ends_at": iso(now)}).status_code == 400
+    assert c.post("/admin/api/exams", json={"title": "x", "audience": "invited", "invites": "not-an-email"}).status_code == 400
+
+    mine = {t["id"]: t for t in c.post("/api/my-tests", json={"email": "ravi@example.com"}).json()["tests"]}
+    assert only_meena not in mine                       # assigned to someone else: not shown
+    assert mine[later]["state"] == "upcoming" and mine[closing]["state"] == "open"
+    assert mine[over]["state"] == "closed" and mine[sample]["state"] == "open"
+    assert only_meena in {t["id"] for t in c.post("/api/my-tests", json={"email": "meena@example.com"}).json()["tests"]}
+
+    start = lambda eid, email="ravi@example.com": c.post("/api/start", json={"exam_id": eid, "email": email})
+    assert start(only_meena).status_code == 403            # not assigned
+    assert "not opened" in start(later).json()["detail"]   # too early
+    assert "closed" in start(over).json()["detail"]        # too late
+    assert start(sample, "nobody@example.com").status_code == 401  # must register first
+    st = start(closing).json()
+    assert st["screen"] == "exam" and st["remaining_seconds"] <= 20 * 60  # ends at the closing time, not after 60 min
+    again = start(closing).json()                          # continuing works
+    assert again["screen"] == "exam"
+    c.post("/api/finish", headers={"X-Session-Token": again["token"]}, json={})
+    mine = {t["id"]: t for t in c.post("/api/my-tests", json={"email": "ravi@example.com"}).json()["tests"]}
+    assert mine[closing]["state"] == "completed" and "score" in mine[closing]["attempt"]
+    assert "already completed" in start(closing).json()["detail"]
+
+    # admin sees the assignment and schedule; a person with attempts cannot be removed
+    e = c.get(f"/admin/api/exams/{later}").json()
+    assert e["invites"] == ["ravi@example.com"] and e["starts_at"].startswith(str((now + timedelta(days=1)).date()))
+    ravi = next(p for p in c.get("/admin/api/candidates").json()["candidates"] if p["email"] == "ravi@example.com")
+    assert c.delete(f"/admin/api/candidates/{ravi['id']}").status_code == 400

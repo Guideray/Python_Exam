@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- PyExam: a Python test sheet ("Py" in Python blue and yellow) with a green "passed" badge, on a deep blue tile -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2F5BEA"/><stop offset=".5" stop-color="#1739B8"/><stop offset="1" stop-color="#0A1D6B"/>
+    </linearGradient>
+    <radialGradient id="hl" cx=".2" cy="0" r=".9"><stop offset="0" stop-color="#9DB8FF" stop-opacity=".40"/><stop offset="1" stop-color="#9DB8FF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EDF2FF"/></linearGradient>
+    <linearGradient id="pyblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4B8BCB"/><stop offset="1" stop-color="#2F6AA6"/></linearGradient>
+    <linearGradient id="pyyellow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD43B"/><stop offset="1" stop-color="#F2A900"/></linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34D399"/><stop offset="1" stop-color="#059669"/></linearGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#030A33" flood-opacity=".5"/></filter>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#hl)"/>
+  <rect x="9" y="9" width="238" height="238" rx="55" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="2"/>
+  <g filter="url(#sh)">
+    <path d="M78 42h78l38 38v116a14 14 0 0 1-14 14H78a14 14 0 0 1-14-14V56a14 14 0 0 1 14-14z" fill="url(#sheet)"/>
+    <path d="M156 42v26a12 12 0 0 0 12 12h26z" fill="#C7D2FE"/>
+  </g>
+  <text x="80" y="140" font-family="Segoe UI Black, Segoe UI, Arial Black, sans-serif" font-weight="900" font-size="74" letter-spacing="-3">
+    <tspan fill="url(#pyblue)">P</tspan><tspan fill="url(#pyyellow)">y</tspan></text>
+  <rect x="82" y="162" width="70" height="8" rx="4" fill="#C7D2FE"/>
+  <rect x="82" y="178" width="44" height="8" rx="4" fill="#C7D2FE"/>
+  <g filter="url(#sh)"><circle cx="188" cy="188" r="40" fill="url(#badge)" stroke="#fff" stroke-width="7"/></g>
+  <path d="M169 189l13 13 25-27" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

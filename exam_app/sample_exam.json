@@ -1,0 +1,261 @@
+{
+  "title": "Python Fundamentals Test",
+  "description": "Coding problems and multiple-choice questions on core Python.",
+  "duration_minutes": 45,
+  "run_timeout": 5,
+  "show_score": true,
+  "block_paste": true,
+  "max_violations": 0,
+  "shuffle_questions": false,
+  "access_code": "",
+  "instructions": [
+    "The exam opens full screen and cannot be closed or switched away from until you finish.",
+    "For coding questions read input with input() and print the answer with print(). Output must match exactly.",
+    "Run executes your code with your own input. Run samples checks the visible examples.",
+    "Submit grades your answer against all tests, including hidden ones. You can submit many times; your best score counts.",
+    "Multiple-choice answers are saved as soon as you pick them. A wrong answer may cost points where marked.",
+    "Your code is saved automatically. When time runs out the exam is submitted for you.",
+    "Leaving the window, blocked shortcuts and pasting from outside are recorded."
+  ],
+  "questions": [
+    {
+      "type": "mcq",
+      "title": "Output of a list slice",
+      "body": "What does this print?\n\n```python\nnums = [10, 20, 30, 40, 50]\nprint(nums[1:4])\n```",
+      "points": 5,
+      "options": [
+        "[10, 20, 30]",
+        "[20, 30, 40]",
+        "[20, 30, 40, 50]",
+        "[10, 20, 30, 40]"
+      ],
+      "correct": [
+        1
+      ],
+      "multiple": false,
+      "negative_points": 1
+    },
+    {
+      "type": "code",
+      "title": "Sum of Two Numbers",
+      "body": "Read two integers, each on its own line, and print their sum.",
+      "points": 10,
+      "starter_code": "a = int(input())\nb = int(input())\n# print the sum\n",
+      "reference_solution": "a = int(input())\nb = int(input())\nprint(a + b)\n",
+      "tests": [
+        {
+          "input": "3\n5",
+          "expected": "8",
+          "hidden": false
+        },
+        {
+          "input": "-10\n4",
+          "expected": "-6",
+          "hidden": false
+        },
+        {
+          "input": "0\n0",
+          "expected": "0",
+          "hidden": true
+        },
+        {
+          "input": "123456789\n987654321",
+          "expected": "1111111110",
+          "hidden": true
+        },
+        {
+          "input": "-7\n-8",
+          "expected": "-15",
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "type": "code",
+      "title": "Palindrome Check",
+      "body": "Read one line of text. Print `YES` if it is a palindrome and `NO` otherwise.\n\nIgnore letter case and every character that is not a letter or digit.",
+      "points": 15,
+      "starter_code": "text = input()\n",
+      "reference_solution": "s = [c.lower() for c in input() if c.isalnum()]\nprint('YES' if s == s[::-1] else 'NO')\n",
+      "tests": [
+        {
+          "input": "Racecar",
+          "expected": "YES",
+          "hidden": false
+        },
+        {
+          "input": "hello",
+          "expected": "NO",
+          "hidden": false
+        },
+        {
+          "input": "A man, a plan, a canal: Panama",
+          "expected": "YES",
+          "hidden": true
+        },
+        {
+          "input": "No lemon, no melon",
+          "expected": "YES",
+          "hidden": true
+        },
+        {
+          "input": "ab",
+          "expected": "NO",
+          "hidden": true
+        },
+        {
+          "input": "x",
+          "expected": "YES",
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "type": "code",
+      "title": "FizzBuzz",
+      "body": "Read an integer `n`. For every number from 1 to `n` print one line:\n\n- `FizzBuzz` if it is divisible by 3 and 5\n- `Fizz` if it is divisible by 3\n- `Buzz` if it is divisible by 5\n- the number itself otherwise",
+      "points": 20,
+      "starter_code": "n = int(input())\n",
+      "reference_solution": "n = int(input())\nfor i in range(1, n + 1):\n    if i % 15 == 0:\n        print('FizzBuzz')\n    elif i % 3 == 0:\n        print('Fizz')\n    elif i % 5 == 0:\n        print('Buzz')\n    else:\n        print(i)\n",
+      "tests": [
+        {
+          "input": "5",
+          "expected": "1\n2\nFizz\n4\nBuzz",
+          "hidden": false
+        },
+        {
+          "input": "15",
+          "expected": "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz",
+          "hidden": false
+        },
+        {
+          "input": "1",
+          "expected": "1",
+          "hidden": true
+        },
+        {
+          "input": "30",
+          "expected": "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n16\n17\nFizz\n19\nBuzz\nFizz\n22\n23\nFizz\nBuzz\n26\nFizz\n28\n29\nFizzBuzz",
+          "hidden": true
+        },
+        {
+          "input": "100",
+          "expected": "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n16\n17\nFizz\n19\nBuzz\nFizz\n22\n23\nFizz\nBuzz\n26\nFizz\n28\n29\nFizzBuzz\n31\n32\nFizz\n34\nBuzz\nFizz\n37\n38\nFizz\nBuzz\n41\nFizz\n43\n44\nFizzBuzz\n46\n47\nFizz\n49\nBuzz\nFizz\n52\n53\nFizz\nBuzz\n56\nFizz\n58\n59\nFizzBuzz\n61\n62\nFizz\n64\nBuzz\nFizz\n67\n68\nFizz\nBuzz\n71\nFizz\n73\n74\nFizzBuzz\n76\n77\nFizz\n79\nBuzz\nFizz\n82\n83\nFizz\nBuzz\n86\nFizz\n88\n89\nFizzBuzz\n91\n92\nFizz\n94\nBuzz\nFizz\n97\n98\nFizz\nBuzz",
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "type": "code",
+      "title": "Word Frequency",
+      "body": "Read one line of words separated by spaces. Words are case-insensitive.\n\nPrint each distinct word in lowercase and the number of times it appears, separated by one space, one word per line, sorted alphabetically.",
+      "points": 25,
+      "starter_code": "line = input()\n",
+      "reference_solution": "from collections import Counter\nc = Counter(input().lower().split())\nfor w in sorted(c):\n    print(w, c[w])\n",
+      "tests": [
+        {
+          "input": "the cat and the hat",
+          "expected": "and 1\ncat 1\nhat 1\nthe 2",
+          "hidden": false
+        },
+        {
+          "input": "Apple apple BANANA",
+          "expected": "apple 2\nbanana 1",
+          "hidden": false
+        },
+        {
+          "input": "one",
+          "expected": "one 1",
+          "hidden": true
+        },
+        {
+          "input": "b a c b a b",
+          "expected": "a 2\nb 3\nc 1",
+          "hidden": true
+        },
+        {
+          "input": "Go go GO stop Stop",
+          "expected": "go 3\nstop 2",
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "type": "code",
+      "title": "Second Largest Number",
+      "body": "The first line holds `n`. The second line holds `n` integers separated by spaces.\n\nPrint the second largest **distinct** value. If there is no such value, print `NONE`.",
+      "points": 30,
+      "starter_code": "n = int(input())\nnums = list(map(int, input().split()))\n",
+      "reference_solution": "input()\nnums = sorted(set(map(int, input().split())), reverse=True)\nprint(nums[1] if len(nums) > 1 else 'NONE')\n",
+      "tests": [
+        {
+          "input": "5\n3 1 4 1 5",
+          "expected": "4",
+          "hidden": false
+        },
+        {
+          "input": "3\n7 7 7",
+          "expected": "NONE",
+          "hidden": false
+        },
+        {
+          "input": "2\n-1 -2",
+          "expected": "-2",
+          "hidden": true
+        },
+        {
+          "input": "6\n10 20 20 5 10 3",
+          "expected": "10",
+          "hidden": true
+        },
+        {
+          "input": "1\n42",
+          "expected": "NONE",
+          "hidden": true
+        },
+        {
+          "input": "4\n-5 0 -5 0",
+          "expected": "-5",
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "type": "mcq",
+      "title": "Mutable types",
+      "body": "Which of these Python types are **mutable**? Select all that apply.",
+      "points": 5,
+      "options": [
+        "list",
+        "tuple",
+        "dict",
+        "str",
+        "set"
+      ],
+      "correct": [
+        0,
+        2,
+        4
+      ],
+      "multiple": true,
+      "negative_points": 0
+    },
+    {
+      "type": "mcq",
+      "title": "Integer division",
+      "body": "What is the value of `7 // 2`?",
+      "points": 5,
+      "options": [
+        "3.5",
+        "3",
+        "4",
+        "2"
+      ],
+      "correct": [
+        1
+      ],
+      "multiple": false,
+      "negative_points": 1
+    }
+  ]
+}
