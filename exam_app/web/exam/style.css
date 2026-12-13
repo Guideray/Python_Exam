@@ -380,7 +380,12 @@ pre.ctab-panel { font-size: 13px; white-space: pre-wrap; word-break: break-word;
 .linkbtn:hover { background: rgba(55, 148, 255, .1); }
 .mt-head { display: flex; align-items: baseline; justify-content: space-between; margin: clamp(14px, 3vh, 26px) 0 10px; }
 .mt-head h2 { margin: 0; font-size: clamp(18px, min(2.8vh, 1.4vw), 26px); color: #fff; font-weight: 600; }
-.mt-clock { color: var(--text-dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+.mt-clock { color: var(--text-dim); font-size: 13px; font-variant-numeric: tabular-nums; margin-left: auto; margin-right: 6px; }
+.iconbtn { background: none; border: 1px solid var(--border); color: var(--text-dim); cursor: pointer; width: 30px; height: 30px;
+  border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; padding: 0; align-self: center; }
+.iconbtn:hover { color: #fff; border-color: #5a5a5a; }
+.iconbtn svg { width: 16px; height: 16px; }
+.iconbtn.spinning svg { animation: spin .8s linear infinite; }
 .mt-list { flex: 1 1 auto; min-height: 90px; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px; margin: 0 -2px; outline: none; }
 .mt-card { text-align: left; display: grid; gap: 4px; padding: 12px 14px; border-radius: 8px; cursor: pointer; color: var(--text);
   background: var(--bg); border: 1px solid var(--border); border-left: 3px solid var(--border); transition: border-color .12s, background .12s; }
@@ -402,6 +407,17 @@ pre.ctab-panel { font-size: 13px; white-space: pre-wrap; word-break: break-word;
 .st-soon { color: var(--yellow); background: var(--yellow-bg); font-variant-numeric: tabular-nums; }
 .st-done { color: var(--accent); background: rgba(55, 148, 255, .14); }
 .st-closed { color: var(--text-dim); background: var(--bg-3); }
+.st-retake { color: var(--yellow); background: var(--yellow-bg); }
+.mt-card.is-retake { border-left-color: var(--yellow); }
+
+/* the person's attempts at the chosen test (several after a retake) */
+.attempts { margin-top: clamp(14px, 2.4vh, 26px); max-width: 760px; }
+.attempts h2 { margin: 0 0 8px; font-size: clamp(13px, 0.85vw, 16px); color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+.att-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+.att-row.current { border-color: var(--accent); }
+.att-no { font-weight: 600; color: #fff; min-width: 82px; }
+.att-when { color: var(--text-dim); font-size: 13px; flex: 1; font-variant-numeric: tabular-nums; }
+.att-row .btn { padding: 4px 12px; }
 .mt-empty { margin: auto; display: grid; justify-items: center; gap: 6px; text-align: center; color: var(--text-dim); padding: 28px 16px; }
 .mt-empty svg { width: 30px; height: 30px; opacity: .6; }
 .mt-empty b { color: var(--text); font-size: 15px; }

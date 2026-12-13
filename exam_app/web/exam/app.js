@@ -37,7 +37,11 @@ const shell = {
 
 // ------------------------------------------------------------------- api
 // Session token lives in memory (and the desktop shell) only — never in browser storage.
-// Tests, questions and answers are stored on the server in SQLite only.
+// In the desktop app this page comes from the app itself, so the server's address comes with the bootstrap.
+const API_BASE = (DESKTOP_BOOT?.server || "").replace(/\/+$/, "");
+// While a test is written offline (desktop app), these go to the app's own store on this PC instead of the
+// server: nothing is sent during the test except a small signal once a minute; everything is uploaded at the end.
+const LOCAL_PATHS = new Set(["state", "save_code", "answer_mcq", "run", "run_samples", "submit", "event", "finish"]);
 let token = "";
 function setToken(t) {
   token = t || "";
@@ -48,10 +52,23 @@ class ApiError extends Error { constructor(msg, status) { super(msg); this.statu
 let offline = false;
 function setOffline(on) { if (offline !== on) { offline = on; $("offline").hidden = !on; } }
 
+async function localApi(path, body) {
+  const r = await shell.call("exam_call", token, path, body || {});
+  if (!r) throw new ApiError("The app did not answer. Please try again.", 0);
+  if (!r.ok) {
+    const e = new ApiError(r.error || "Something went wrong. Please try again.", r.status || 400);
+    if (e.status === 401) { S.local = false; setToken(""); toast(e.message, "bad"); loadState(); }
+    if (e.status === 409) loadState();
+    throw e;
+  }
+  return r.data;
+}
+
 async function api(path, body, { retry = 0 } = {}) {
+  if (S.local && token && LOCAL_PATHS.has(path)) return localApi(path, body);
   for (let attempt = 0; ; attempt++) {
     try {
-      const r = await fetch("/api/" + path, {
+      const r = await fetch(API_BASE + "/api/" + path, {
         method: body === undefined ? "GET" : "POST",
         headers: { "Content-Type": "application/json", "X-Session-Token": token },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -227,6 +244,7 @@ function liveState(t) {
 }
 function statusPill(t) {
   const st = liveState(t);
+  if (st === "open" && t.retake) return `<span class="st st-retake">${ICON("reset")}Retake allowed</span>`;
   if (st === "open") return '<span class="st st-open"><i></i>Open now</span>';
   if (st === "in_progress") return '<span class="st st-open"><i></i>In progress</span>';
   if (st === "upcoming") return `<span class="st st-soon">${ICON("clock")}Opens in ${untilText(Date.parse(t.starts_at) - srvNow())}</span>`;
@@ -270,6 +288,16 @@ async function refreshTests() {
   }
 }
 
+// Refresh: look for new tests, retakes and results now (the list also refreshes by itself every 30 s).
+$("btn-refresh").onclick = async () => {
+  const b = $("btn-refresh");
+  if (b.classList.contains("spinning") || !S.profile) return;
+  b.classList.add("spinning");
+  try { await refreshTests(); renderHome(); toast("Up to date", "good"); }
+  catch (e) { toast(e.message, "bad"); }
+  finally { setTimeout(() => b.classList.remove("spinning"), 300); }
+};
+
 function startHomeTimers() {
   clearInterval(S.homeTick); clearInterval(S.homeRefresh);
   let last = S.exams.map(liveState).join();
@@ -303,13 +331,14 @@ function renderLive() {
 
 function startLabel(t) {
   const st = liveState(t);
+  if (st === "open" && t.retake) return `Start retake · attempt ${t.attempts.length + 1}${ICON("arrow-right")}`;
   if (st === "open") return `Start test${ICON("arrow-right")}`;
   if (st === "in_progress") return `Continue test${ICON("arrow-right")}`;
   if (st === "upcoming") {
     const ms = Date.parse(t.starts_at) - srvNow();
     return ms < 3600e3 ? `${ICON("clock")}Opens in ${untilText(ms)}` : `${ICON("clock")}Opens ${fmtDay(new Date(t.starts_at))}, ${fmtClock(new Date(t.starts_at))}`;
   }
-  if (st === "completed") return `${ICON("check-circle")}Completed`;
+  if (st === "completed") return latestResult(t) ? `${ICON("list-checks")}View result` : `${ICON("check-circle")}Completed`;
   return "This test is closed";
 }
 
@@ -317,10 +346,10 @@ function renderHome() {
   const tests = S.exams, e = tests.find((x) => x.id === S.examId);
   // list of tests
   $("mt-list").innerHTML = tests.length ? tests.map((t) => `
-    <button type="button" class="mt-card ${t.id === S.examId ? "selected" : ""} is-${liveState(t)}" data-exam="${t.id}">
+    <button type="button" class="mt-card ${t.id === S.examId ? "selected" : ""} is-${liveState(t)}${t.retake ? " is-retake" : ""}" data-exam="${t.id}">
       <span class="mt-title">${esc(t.title)}</span>
       <span class="mt-when">${ICON("clock")}${esc(schedText(t))}</span>
-      <span class="mt-meta">${t.duration_minutes} min · ${t.question_count} questions<span class="st-slot">${statusPill(t)}</span></span>
+      <span class="mt-meta">${t.duration_minutes} min · ${t.question_count} questions${t.attempts.length > 1 || t.retake ? ` · ${t.attempts.length} attempt${t.attempts.length > 1 ? "s" : ""}` : ""}<span class="st-slot">${statusPill(t)}</span></span>
     </button>`).join("")
     : `<div class="mt-empty">${ICON("clock")}<b>No tests for you yet</b><span>When a test is scheduled for you it appears here. This page updates by itself.</span></div>`;
   $("mt-list").querySelectorAll("[data-exam]").forEach((b) => (b.onclick = () => {
@@ -333,6 +362,7 @@ function renderHome() {
     $("login-desc").hidden = false;
     $("login-desc").textContent = "No test is scheduled for you right now. Your tests will appear on the right as soon as the admin assigns them.";
     $("login-facts").innerHTML = ""; $("login-instructions").innerHTML = ""; rules.hidden = true;
+    $("login-attempts").hidden = true;
     $("login-form").hidden = true;
     renderLive();
     return;
@@ -347,6 +377,7 @@ function renderHome() {
     fact(+e.total_points.toFixed(2), "Total points") +
     (e.starts_at || e.ends_at ? fact(schedText(e), "Scheduled") : fact("Python 3", "Language"));
   $("login-instructions").innerHTML = e.instructions.map((i) => `<li>${esc(i)}</li>`).join("");
+  renderAttempts(e);
   // start area
   const st = liveState(e), canGo = st === "open" || st === "in_progress";
   $("login-form").hidden = false;
@@ -358,19 +389,61 @@ function renderHome() {
   $("lock-note").textContent = canGo ? "Once started, this window stays full screen and locked until you finish."
     : st === "upcoming" ? "The Start button turns on by itself when the test opens."
     : "The time for this test is over. Ask the invigilator if you think this is a mistake.";
-  $("btn-start").disabled = !canGo;
+  $("btn-start").disabled = !canGo && !(st === "completed" && latestResult(e));
   $("btn-start").innerHTML = startLabel(e);
   renderLive();
+}
+
+// Every attempt at the chosen test. After the admin allows a retake the earlier attempts stay listed here.
+const ATTEMPT_STATUS = { completed: "Completed", in_progress: "In progress", stopped: "Stopped for a retake" };
+function latestResult(t) {
+  return [...(t.attempts || [])].reverse().find((a) => a.status === "completed") || null;
+}
+function renderAttempts(t) {
+  const list = t.attempts || [];
+  const box = $("login-attempts");
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const when = (iso) => { const d = new Date(iso); return `${fmtDay(d)}, ${fmtClock(d)}`; };
+  box.innerHTML = `<h2>Your attempts</h2>` + [...list].reverse().map((a) => `
+    <div class="att-row ${a.archived ? "" : "current"}">
+      <span class="att-no">Attempt ${a.no}</span>
+      <span class="att-when">${esc(when(a.started_at))}</span>
+      ${a.status === "completed"
+        ? `<span class="st st-done">${ICON("check-circle")}Completed${a.score != null ? ` · ${+a.score.toFixed(2)}/${+a.max_score.toFixed(2)}` : ""}</span>
+           <button type="button" class="btn small" data-attempt="${a.id}">View result</button>`
+        : `<span class="st ${a.status === "in_progress" ? "st-open" : "st-closed"}">${a.status === "in_progress" ? "<i></i>" : ""}${ATTEMPT_STATUS[a.status] || esc(a.status)}</span>`}
+    </div>`).join("");
+  box.querySelectorAll("[data-attempt]").forEach((b) => (b.onclick = () => showAttemptResult(+b.dataset.attempt)));
+}
+async function showAttemptResult(id) {
+  try {
+    const st = await api("my-result", { email: S.profile.email, attempt_id: id }, { retry: 1 });
+    renderResult(st);
+  } catch (e) { toast(e.message, "bad"); }
 }
 
 $("login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   $("login-error").textContent = "";
+  const chosen = S.exams.find((x) => x.id === S.examId);
+  if (chosen && liveState(chosen) === "completed") {
+    const last = latestResult(chosen);
+    if (last) showAttemptResult(last.id);
+    return;
+  }
   $("btn-start").disabled = true;
   try {
     const machine = await getMachine();
-    const st = await api("start", { exam_id: S.examId, email: S.profile.email, access_code: $("in-code").value, machine });
+    const offline = await shell.ready;  // desktop app: write the test on this PC, upload it at the end
+    const st = await api("start", { exam_id: S.examId, email: S.profile.email, access_code: $("in-code").value, machine, offline });
     setToken(st.token);
+    S.local = false;
+    if (offline && st.offline) {
+      const b = await shell.call("exam_begin", st);
+      S.local = !!(b && b.ok);
+      if (S.local) Object.assign(st, await api("state"));  // continue from what this PC already has
+    }
     S.state = st;
     $("in-agree").checked = false; $("in-code").value = "";
     st.screen === "exam" ? await renderExam(st) : renderResult(st);
@@ -512,6 +585,11 @@ function updateBest(q) {
     return;
   }
   if (!a.submit_count && !a.total) { el.textContent = "Not submitted"; el.className = "pill"; return; }
+  if (a.local) {  // offline: graded at the end
+    el.textContent = `Answer saved · ${a.passed}/${a.total} examples`;
+    el.className = "pill " + (a.total && a.passed === a.total ? "good" : "part");
+    return;
+  }
   el.textContent = `Best: ${+a.score} / ${+q.points}`;
   el.className = "pill " + (a.score >= q.points ? "good" : a.score > 0 ? "part" : "bad");
 }
@@ -636,7 +714,11 @@ async function grade(kind) {
     renderTests(r, kind);
     const all = r.passed === r.total;
     $("tests-badge").innerHTML = `<span class="pill ${all ? "good" : r.passed ? "part" : "bad"}">${r.passed}/${r.total}</span>`;
-    if (kind === "submit") {
+    if (kind === "submit" && r.local) {
+      S.answers[q.id] = { ...(S.answers[q.id] || {}), local: true, submit_count: r.submit_count, passed: r.passed, total: r.total };
+      updateBest(q); renderNav();
+      toast(`Answer saved · ${r.passed}/${r.total} visible examples passed. All tests are graded when you finish.`, all ? "good" : "");
+    } else if (kind === "submit") {
       const a = S.answers[q.id] || {};
       const improved = r.score >= (a.score || 0);
       S.answers[q.id] = { ...a, score: r.best_score, submit_count: r.submit_count,
@@ -650,9 +732,10 @@ async function grade(kind) {
 }
 
 function renderTests(r, kind) {
-  const title = kind === "submit" ? "Submission" : "Sample tests";
+  const title = kind === "submit" ? (r.local ? "Answer saved · visible examples" : "Submission") : "Sample tests";
   let html = `<div class="test-summary ${r.passed === r.total ? "out-ok" : "out-err"}">${title}: ${r.passed} / ${r.total} passed` +
-    (kind === "submit" ? ` · score ${r.score} / ${+r.points} (best ${r.best_score})` : "") + "</div>";
+    (kind === "submit" && !r.local ? ` · score ${r.score} / ${+r.points} (best ${r.best_score})` : "") + "</div>";
+  if (kind === "submit" && r.local) html += '<p class="muted">Your answer is kept. The hidden tests are run and the score is worked out when you finish the test.</p>';
   if (!r.total) html += '<p class="muted">This question has no visible sample tests. Use Submit to grade it.</p>';
   for (const t of r.results) {
     const mark = ICON(t.passed ? "check-circle" : "x-circle");
@@ -722,7 +805,8 @@ $("btn-finish").onclick = async () => {
       const a = S.answers[q.id] || {};
       const status = q.type === "mcq"
         ? ((a.choices || []).length ? "Answered" : '<span class="out-err">Not answered</span>')
-        : (a.submit_count ? `Submitted ${a.submit_count}× · best ${+a.score}` : '<span class="out-err">Not submitted</span>');
+        : (a.submit_count ? (a.local ? `Answer saved (${a.submit_count}×)` : `Submitted ${a.submit_count}× · best ${+a.score}`)
+          : a.local && (a.code || "").trim() !== (q.starter_code || "").trim() ? "Written, not submitted (graded at the end)" : '<span class="out-err">Not submitted</span>');
       return `<tr><td>${i + 1}. ${esc(q.title)}</td><td>${status}</td><td class="num">${+q.points}</td></tr>`;
     }).join("");
   $("modal-finish").hidden = false;
@@ -739,7 +823,14 @@ async function doFinish(reason) {
     $("modal-finish").hidden = true;
     showScreen("loading");
     $("loading-text").textContent = "Grading your answers…";
-    const st = await api("finish", { reason }, { retry: 10 });
+    let st = await api("finish", { reason }, { retry: 10 });
+    if (st.pending_upload) {  // offline: the app is sending the test now; show the server's result if it comes soon
+      $("loading-text").textContent = "Sending your test to the server…";
+      for (let i = 0; i < 20 && st.pending_upload; i++) {
+        await new Promise((res) => setTimeout(res, 1500));
+        st = await api("state");
+      }
+    }
     S.state = st;
     renderResult(st);
   } catch (e) {
@@ -756,8 +847,15 @@ function renderResult(st) {
   const r = st.result;
   const reasons = { submitted: "You submitted the test.", timed_out: "Time ran out, so the test was submitted automatically.",
     violations: "The test was ended because of too many warnings.", admin: "The invigilator ended the test." };
+  $("result-heading").textContent = st.attempt_no ? `${st.exam.title} · attempt ${st.attempt_no}` : "Test submitted";
   $("result-sub").textContent = `${st.candidate.name} · ${st.candidate.id}. ${reasons[r.end_reason] || ""}`;
-  if (r.show_score) {
+  $("btn-result-refresh").hidden = !st.pending_upload;
+  if (st.pending_upload) {
+    $("result-heading").textContent = "Test finished";
+    $("result-score").innerHTML = "<small>Your answers are saved on this computer. They are sent to the server automatically as soon as it can be reached; your score appears in My tests after that. You can close PyExam.</small>";
+    $("result-table").innerHTML = "";
+    $("result-list").hidden = true;
+  } else if (r.show_score) {
     $("result-list").hidden = false;
     $("result-score").innerHTML = `${+r.score}<small> / ${+r.max_score}</small>`;
     $("result-table").innerHTML = "<tr><th>Question</th><th class='num'>Result</th><th class='num'>Score</th></tr>" +
@@ -774,7 +872,20 @@ function renderResult(st) {
   $("result-list").scrollTop = 0;
   setTimeout(() => (r.show_score ? $("result-list") : $("btn-exit")).focus({ preventScroll: true }), 50);
 }
-$("btn-home").onclick = () => { setToken(""); S.state = null; showLogin(); };
+// Waiting to send an offline test: try again now and show the score if it went through.
+$("btn-result-refresh").onclick = async () => {
+  const b = $("btn-result-refresh");
+  b.disabled = true;
+  try {
+    await shell.call("exam_retry_upload", token);
+    const st = await api("state");
+    renderResult(st);
+    toast(st.pending_upload ? "The server cannot be reached yet. Your answers stay saved here." : "Sent. Your result is below.",
+      st.pending_upload ? "bad" : "good");
+  } catch (e) { toast(e.message, "bad"); }
+  finally { b.disabled = false; }
+};
+$("btn-home").onclick = () => { setToken(""); S.local = false; S.state = null; showLogin(); };
 $("btn-exit").onclick = async () => {
   const r = await shell.call("exit_app");
   if (r && !r.ok) toast(r.error, "bad");
@@ -913,5 +1024,12 @@ makeResizer("resizer-h", (e) => {
 });
 
 // ------------------------------------------------------------------- start
+async function boot() {
+  if (DESKTOP_BOOT && await shell.ready) {
+    const cur = await shell.call("exam_current");
+    if (cur && cur.token) { S.local = true; setToken(cur.token); }
+  }
+  loadState();
+}
 loadMonaco();
-loadState();
+boot();

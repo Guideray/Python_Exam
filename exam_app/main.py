@@ -25,6 +25,67 @@ def _http(url: str, data: dict | None = None, token: str = "", timeout: float = 
         return json.loads(r.read() or b"{}")
 
 
+def api_transport(server_url: str, path: str, data: dict, token: str) -> dict:
+    """Transport for the offline store: POST /api/<path> on the test server (see offline.py)."""
+    from .offline import TransportError
+    try:
+        return _http(server_url.rstrip("/") + "/api/" + path, data, token=token, timeout=60 if path == "upload" else 10)
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode()).get("detail", "")
+        except Exception:
+            detail = ""
+        raise TransportError(detail or f"HTTP {exc.code}", exc.code) from None
+    except Exception as exc:  # not reachable: try again later
+        raise TransportError(str(exc) or "not reachable", 0) from None
+
+
+class LocalUI:
+    """Serves the exam screen bundled with the app (http://127.0.0.1:<free port>), so the page and the editor
+    never have to come from the server, and a test in progress can be continued with no network at all."""
+
+    def __init__(self):
+        import http.server
+        import mimetypes
+
+        from . import __version__
+        from .config import WEB_DIR
+
+        root = WEB_DIR.resolve()
+        stamp = f"{__version__}-app"
+        types = {".js": "application/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8",
+                 ".png": "image/png", ".ttf": "font/ttf", ".svg": "image/svg+xml", ".json": "application/json"}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):  # quiet
+                pass
+
+            def do_GET(self):  # noqa: N802
+                path = self.path.split("?", 1)[0].split("#", 1)[0]
+                if path in ("/", "/exam", "/exam/", "/exam/index.html"):
+                    body = (root / "exam" / "index.html").read_text(encoding="utf-8").replace("__V__", stamp).encode()
+                    return self._send(200, body, types[".html"], "no-store")
+                target = (root / path.lstrip("/")).resolve()
+                if root not in target.parents or not target.is_file() or path.startswith("/admin"):
+                    return self._send(404, b"not found", "text/plain")
+                ctype = types.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+                self._send(200, target.read_bytes(), ctype, "max-age=86400" if path.startswith("/vendor/") else "no-cache")
+
+            def _send(self, code, body, ctype, cache="no-cache"):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", cache)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, name="pyexam-ui", daemon=True).start()
+
+
 def server_alive(url: str) -> bool:
     try:
         return _http(url + "/api/ping", timeout=4).get("app") == "pyexam"
@@ -188,6 +249,8 @@ class Shell:
         self._server_proc = None
         self._run_on_ui = None
         self._nav_timer = None
+        self._ui = None               # LocalUI, started on first use
+        self._offline = None          # OfflineStore, opened on first use
 
     # ---- called from JS
     def bind_session(self, token):
@@ -225,6 +288,9 @@ class Shell:
         if self._kiosk and self._locked:
             if not self._token:
                 return {"ok": False, "error": "Please ask the invigilator to close this window."}
+            if self._local_attempt_finished():  # written offline: finished here (sent now or later)
+                self._close()
+                return {"ok": True}
             try:
                 status = _http(self._server + "/api/session_status", token=self._token).get("status")
             except Exception:
@@ -241,6 +307,77 @@ class Shell:
         self._close()
         return {"ok": True}
 
+    # ---- offline test writing (see offline.py): the page sends its in-test actions here, not to the server
+    def _store(self):
+        if self._offline is None:
+            from .offline import OfflineStore, local_db_path
+            self._offline = OfflineStore(local_db_path(), api_transport)
+        return self._offline
+
+    def exam_begin(self, start):
+        """The server opened an attempt: from now on it is written on this PC."""
+        try:
+            return self._store().begin(self._server or self._configured, start or {})
+        except Exception as exc:  # the page then keeps using the server directly
+            return {"ok": False, "error": str(exc)}
+
+    def exam_call(self, token, path, body=None):
+        from .offline import OfflineError
+        try:
+            return {"ok": True, "data": self._store().call(str(token or ""), str(path or ""), body or {})}
+        except OfflineError as exc:
+            return {"ok": False, "error": str(exc), "status": exc.status}
+        except Exception as exc:  # noqa: BLE001 - never leave the page without an answer
+            return {"ok": False, "error": f"Something went wrong on this computer: {exc}", "status": 500}
+
+    def exam_retry_upload(self, token):
+        """'Send now' on the result screen: try to upload this finished test at once."""
+        try:
+            return {"ok": self._store().upload(str(token or ""))}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def exam_current(self):
+        """The attempt in progress on this PC (to continue it after a restart), else None."""
+        try:
+            cur = self._store().current()
+        except Exception:
+            return None
+        return {"token": cur["token"]} if cur else None
+
+    def _local_attempt_finished(self) -> bool:
+        if not self._token or self._offline is None:
+            return False
+        a = self._offline._one("SELECT status FROM attempts WHERE token=?", (self._token,))
+        return bool(a and a["status"] != "in_progress")
+
+    def _has_local_attempt(self) -> bool:
+        try:
+            return self._store().current() is not None
+        except Exception:
+            return False
+
+    def _background(self) -> None:
+        """Once a minute: the small 'still here' signal for a test in progress. Every 30 s: send finished tests
+        that could not be uploaded yet (no network when they ended, or the app was closed)."""
+        import time
+        last_beat = last_upload = 0.0
+        while True:
+            time.sleep(15)
+            try:
+                store = self._store()
+                cur = store.current()
+                now = time.monotonic()
+                if cur and now - last_beat >= 60:
+                    last_beat = now
+                    store.heartbeat(cur["token"])
+                if now - last_upload >= 30:
+                    last_upload = now
+                    for token in store.pending():
+                        store.upload(token)
+            except Exception:
+                pass
+
     def _saved_profile(self) -> dict | None:
         """The person this copy was installed for (pyexam.json in the install folder)."""
         from .config import load_shell_config
@@ -255,13 +392,18 @@ class Shell:
         send it to the server), so the page knows who it is for without waiting for the pywebview bridge."""
         from . import __version__
 
-        url = f"{base.rstrip('/')}/exam/?v={__version__}"
+        try:
+            if self._ui is None:
+                self._ui = LocalUI()
+            page = self._ui.url
+        except Exception:  # cannot serve it here: use the server's copy of the page
+            page = base.rstrip("/")
+        boot = {"server": base.rstrip("/"), "machine": platform.node()}
         prof = self._saved_profile()
         if prof:
-            boot = {"profile": prof, "machine": platform.node()}
-            raw = base64.urlsafe_b64encode(json.dumps(boot, separators=(",", ":")).encode()).decode().rstrip("=")
-            url += f"#pyexam={raw}"
-        return url
+            boot["profile"] = prof
+        raw = base64.urlsafe_b64encode(json.dumps(boot, separators=(",", ":")).encode()).decode().rstrip("=")
+        return f"{page}/exam/?v={__version__}#pyexam={raw}"
 
     def profile(self):
         return self._saved_profile()
@@ -424,8 +566,10 @@ class Shell:
                 )
             if url and url != self._configured:
                 self._configured = url
-                from .config import save_shell_config
-                save_shell_config({"server_url": url})
+                from .config import load_shell_config, save_shell_config
+                save_shell_config({**load_shell_config(), "server_url": url})  # keep the saved person
+            if not url and self._configured and self._has_local_attempt():
+                url = self._configured  # no network, but a test is in progress here: continue it offline
             self._ui_open(url, reason)
         finally:
             self._connect_lock.release()
@@ -582,6 +726,7 @@ def main(argv=None) -> None:
     def on_started():
         if kiosk:
             guard.start()  # idle until the test starts
+        threading.Thread(target=shell._background, name="pyexam-offline", daemon=True).start()
         shell._schedule_connect(on_gui=True)
 
     webview.start(on_started, private_mode=True, debug=False, gui="edgechromium" if sys.platform == "win32" else None)

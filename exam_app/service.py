@@ -20,6 +20,10 @@ FOCUS_DEBOUNCE_SECONDS = 5  # one warning at most per 5 seconds, however the win
 CLIENT_EVENTS = {"focus_lost", "focus_regained", "external_paste_blocked", "paste", "blocked_shortcut",
                  "reload_blocked", "client_error", "question_opened"}
 ID_RE = re.compile(r"^[A-Za-z0-9._/@-]{1,40}$")
+# An offline attempt is uploaded at the end. The server waits this long after the deadline before it closes the
+# attempt itself (the PC may be finishing its upload); an upload that arrives later still replaces the result.
+OFFLINE_GRACE_SECONDS = 30 * 60
+MAX_GRADED_VERSIONS = 5  # submitted versions graded per question at upload (best one counts)
 
 
 class ExamError(Exception):
@@ -170,26 +174,56 @@ class CandidateService:
             item = self._exam_public(e)
             item["window"] = self.window(e, now)
             item["attempt"] = None
-            if c:
-                sess = self.db.one("SELECT * FROM sessions WHERE candidate_id=? AND exam_id=? AND archived=0",
-                                   (c["id"], e["id"]))
-                if sess:
-                    a = {"status": sess["status"]}
-                    if sess["status"] == "in_progress" and self.remaining(sess) <= 0:
-                        self.finish_session(sess["id"], "timed_out")
-                        a["status"] = "completed"
-                    if a["status"] == "completed" and e["show_score"]:
-                        done = self.db.one("SELECT score, max_score FROM sessions WHERE id=?", (sess["id"],))
-                        a.update(score=done["score"], max_score=done["max_score"])
-                    item["attempt"] = a
+            item["attempts"] = self._attempts(c["id"], e) if c else []
+            current = next((a for a in item["attempts"] if not a["archived"]), None)
+            if current:
+                item["attempt"] = {k: current[k] for k in ("id", "no", "status", "score", "max_score")}
+            # the admin allowed a retake: earlier attempts are kept, and a new one may be started
+            item["retake"] = current is None and bool(item["attempts"])
             state = item["attempt"]["status"] if item["attempt"] else item["window"]
             item["state"] = state
             out.append(item)
         out.sort(key=lambda x: (order.get(x["state"], 9), x["starts_at"] or "", x["title"].lower()))
         return {"server_now": now.isoformat(), "tests": out}
 
-    def login_profile(self, exam_id, email: str, access_code: str, machine: str, ip: str) -> dict:
-        """Start (or continue) a test as the registered person on this computer."""
+    def _attempts(self, cid: int, exam: dict) -> list[dict]:
+        """Every attempt of this person at this test, oldest first (attempts before a retake are kept)."""
+        out = []
+        rows = self.db.all("SELECT * FROM sessions WHERE candidate_id=? AND exam_id=? ORDER BY id", (cid, exam["id"]))
+        for n, s in enumerate(rows, 1):
+            if not s["archived"] and s["status"] == "in_progress" and self.remaining(s) <= 0:
+                self.finish_session(s["id"], "timed_out")
+                s = self.db.one("SELECT * FROM sessions WHERE id=?", (s["id"],))
+            status = s["status"]
+            if s["archived"] and status != "completed":
+                status = "stopped"  # the admin allowed a retake before this attempt was finished
+            show = status == "completed" and exam["show_score"]
+            out.append({"id": s["id"], "no": n, "status": status, "archived": bool(s["archived"]),
+                        "end_reason": s["end_reason"], "started_at": s["started_at"], "ended_at": s["ended_at"],
+                        "score": s["score"] if show else None, "max_score": s["max_score"] if show else None})
+        return out
+
+    def my_result(self, email: str, attempt_id) -> dict:
+        """The result of one finished attempt of this person (as shown at the end of the test)."""
+        c = self._candidate_by_email(email)
+        try:
+            s = self.db.one("SELECT * FROM sessions WHERE id=? AND candidate_id=?", (int(attempt_id), c["id"]))
+        except (TypeError, ValueError):
+            s = None
+        if not s or s["status"] != "completed":
+            raise ExamError("This attempt has no result yet.", 404)
+        exam = self.store.get_exam(s["exam_id"])
+        if not exam:
+            raise ExamError("This test no longer exists.", 404)
+        no = self.db.scalar("SELECT COUNT(*) FROM sessions WHERE candidate_id=? AND exam_id=? AND id<=?",
+                            (c["id"], s["exam_id"], s["id"]))
+        return {"screen": "result", "candidate": {"name": c["name"], "id": c["email"]},
+                "exam": {"title": exam["title"]}, "attempt_no": no, "result": self.result(s, exam)}
+
+    def login_profile(self, exam_id, email: str, access_code: str, machine: str, ip: str,
+                      offline: bool = False) -> dict:
+        """Start (or continue) a test as the registered person on this computer.
+        offline: the desktop app writes the test on the PC and uploads it once at the end (see upload)."""
         c = self._candidate_by_email(email)
         try:
             exam = self.store.get_exam(int(exam_id))
@@ -206,7 +240,125 @@ class CandidateService:
             if exam["access_code"] and str(access_code or "").strip() != exam["access_code"]:
                 self.db.log_event(None, "login_bad_code", f"email={c['email']} exam={exam['id']}")
                 raise ExamError("Wrong access code. Ask the invigilator.")
-        return self._open_session(c["id"], exam, machine, ip)
+        out = self._open_session(c["id"], exam, machine, ip)
+        if offline:
+            sid = self.session(out["token"])["id"]
+            self.db.execute("UPDATE sessions SET mode='offline' WHERE id=?", (sid,))
+            out["offline"] = self._offline_package(exam, sid)
+        return out
+
+    @staticmethod
+    def _offline_package(exam: dict, sid: int) -> dict:
+        """What the desktop app needs to run the test on the PC. Hidden tests and correct MCQ answers are never
+        included: the visible examples are already in the questions, and the full grading happens on upload."""
+        return {"session_id": sid, "run_timeout": exam["run_timeout"], "max_violations": exam["max_violations"],
+                "block_paste": exam["block_paste"], "show_score": exam["show_score"],
+                "server_now": datetime.now(timezone.utc).isoformat()}
+
+    # ============================================================ offline
+    def heartbeat(self, token: str, data: dict) -> dict:
+        """The once-a-minute signal of an offline attempt: keeps the admin's live view current (last seen,
+        warnings) and tells the PC about added time or an attempt the admin ended."""
+        s = self.db.one("SELECT * FROM sessions WHERE token=?", (token,)) if token else None
+        if not s:
+            raise ExamError("Not signed in.", 401)
+        if s["archived"]:
+            return {"status": "reset"}
+        self.db.execute("UPDATE sessions SET last_seen_at=? WHERE id=?", (now_iso(), s["id"]))
+        for ev in (data.get("events") or [])[:100]:
+            if isinstance(ev, dict) and ev.get("type") in CLIENT_EVENTS and s["status"] == "in_progress":
+                self.db.log_event(s["id"], ev["type"], f"{str(ev.get('detail') or '')[:400]} (at {ev.get('at', '')})")
+        return {"status": s["status"], "remaining_seconds": self.remaining(s), "end_reason": s["end_reason"]}
+
+    def upload(self, token: str, data: dict) -> dict:
+        """The finished offline attempt, sent once by the desktop app. Stores everything it recorded and grades it
+        against all tests (hidden ones too). Sending it again changes nothing."""
+        s = self.db.one("SELECT * FROM sessions WHERE token=?", (token,)) if token else None
+        if not s:
+            raise ExamError("Not signed in.", 401)
+        if s["archived"]:
+            raise ExamError("The admin allowed a retake, so this attempt was closed.", 410)
+        with self._lock(s["id"]):
+            s = self.db.one("SELECT * FROM sessions WHERE id=?", (s["id"],))
+            if s["uploaded_at"]:
+                return self.state(token)
+            exam = self.store.get_exam(s["exam_id"])
+            by_id = {q["id"]: q for q in exam["questions"]}
+            sid = s["id"]
+            with self.db.connect() as con:  # replace whatever the server had (normally nothing) in one go
+                con.execute("DELETE FROM answers WHERE session_id=?", (sid,))
+                for qid_raw, a in (data.get("answers") or {}).items():
+                    try:
+                        q = by_id.get(int(qid_raw))
+                    except (TypeError, ValueError):
+                        q = None
+                    if not q or not isinstance(a, dict):
+                        continue
+                    if q["type"] == "code":
+                        con.execute("INSERT INTO answers (session_id, question_id, code, updated_at, submit_count,"
+                                    " last_submitted_at) VALUES (?,?,?,?,?,?)",
+                                    (sid, q["id"], str(a.get("code") or "")[:100_000], a.get("updated_at") or now_iso(),
+                                     int(a.get("submit_count") or 0), a.get("last_submitted_at")))
+                    else:
+                        try:
+                            chosen = sorted({int(x) for x in (a.get("choices") or [])
+                                             if 0 <= int(x) < len(q["options"])})
+                        except (TypeError, ValueError):
+                            chosen = []
+                        if len(chosen) > 1 and not q["multiple"]:
+                            chosen = chosen[:1]
+                        score = self.mcq_score(q, chosen)
+                        con.execute("INSERT INTO answers (session_id, question_id, choices, updated_at, score, total,"
+                                    " passed, submit_count) VALUES (?,?,?,?,?,1,?,?)",
+                                    (sid, q["id"], json.dumps(chosen), a.get("updated_at") or now_iso(), score,
+                                     int(score > 0), int(a.get("submit_count") or 1)))
+                for snap in (data.get("snapshots") or [])[:20_000]:
+                    if int(snap.get("qid", 0) or 0) in by_id:
+                        con.execute("INSERT INTO code_snapshots (session_id, question_id, code, saved_at) "
+                                    "VALUES (?,?,?,?)", (sid, int(snap["qid"]), str(snap.get("code") or "")[:100_000],
+                                                         str(snap.get("at") or now_iso())))
+                for r in (data.get("runs") or [])[:5_000]:
+                    if int(r.get("qid", 0) or 0) in by_id:
+                        con.execute(
+                            "INSERT INTO runs (session_id, question_id, kind, code, stdin, stdout, stderr, exit_code,"
+                            " timed_out, passed, total, duration_ms, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (sid, int(r["qid"]), str(r.get("kind") or "run")[:10], str(r.get("code") or "")[:100_000],
+                             r.get("stdin"), r.get("stdout"), r.get("stderr"), r.get("exit_code"), r.get("timed_out"),
+                             r.get("passed"), r.get("total"), r.get("duration_ms"), str(r.get("at") or now_iso())))
+                for ev in (data.get("events") or [])[:5_000]:
+                    if isinstance(ev, dict) and ev.get("type") in CLIENT_EVENTS | {"mcq_answer"}:
+                        con.execute("INSERT INTO events (session_id, type, detail, created_at) VALUES (?,?,?,?)",
+                                    (sid, ev["type"], str(ev.get("detail") or "")[:500], str(ev.get("at") or now_iso())))
+            # grade on the server, against every test: each submitted version (the best counts) and the last code
+            for q in exam["questions"]:
+                if q["type"] != "code":
+                    continue
+                a = (data.get("answers") or {}).get(str(q["id"])) or {}
+                versions = []
+                for code in [*(a.get("submitted") or [])[-MAX_GRADED_VERSIONS:], a.get("code")]:
+                    code = str(code or "")
+                    if code.strip() and code != q["starter_code"] and code not in versions:
+                        versions.append(code)
+                submitted = set(a.get("submitted") or [])
+                for code in versions:  # "graded": a submission from the PC; "final": last code, never submitted
+                    self._record_grade(sid, q, code, "graded" if code in submitted else "final",
+                                       runner.grade(code, q["tests"], exam["run_timeout"]))
+            late = (datetime.now(timezone.utc) - parse_iso(s["deadline"])).total_seconds()
+            self.db.execute("UPDATE sessions SET uploaded_at=? WHERE id=?", (now_iso(), sid))
+            self.db.log_event(sid, "uploaded", f"from the PC{f', {int(late // 60)} min after the deadline' if late > 60 else ''}")
+            reason = data.get("reason") if data.get("reason") in ("submitted", "timed_out", "violations") else "submitted"
+            if s["status"] == "in_progress":
+                self.finish_session(sid, reason)
+            else:  # the server already closed it (admin, or no upload by the deadline): score it again
+                self._rescore(sid, exam)
+        return self.state(token)
+
+    def _rescore(self, sid: int, exam: dict) -> None:
+        qids = [q["id"] for q in exam["questions"]]
+        total = self.db.scalar(f"SELECT COALESCE(SUM(score),0) FROM answers WHERE session_id=? AND question_id IN "
+                               f"({','.join('?' * len(qids))})", (sid, *qids)) if qids else 0.0
+        self.db.execute("UPDATE sessions SET score=?, max_score=? WHERE id=?",
+                        (round(max(0.0, total or 0.0), 2), exam["total_points"], sid))
 
     # ============================================================== exams
     def active_exams(self) -> list[dict]:
@@ -416,7 +568,7 @@ class CandidateService:
             "INSERT INTO runs (session_id, question_id, kind, code, stderr, passed, total, duration_ms, created_at)"
             " VALUES (?,?,?,?,?,?,?,?,?)",
             (sid, q["id"], kind, code, g["stderr"], g["passed"], g["total"], g["duration_ms"], ts))
-        if kind not in ("submit", "final"):
+        if kind not in ("submit", "final", "graded"):
             return
         score = round(q["points"] * g["passed"] / max(1, g["total"]), 2)
         with self.db.connect() as con:
@@ -426,7 +578,7 @@ class CandidateService:
                 con.execute("INSERT INTO answers (session_id, question_id, code, updated_at) VALUES (?,?,?,?)",
                             (sid, q["id"], code, ts))
                 a = {"score": 0, "best_code": None}
-            if kind == "submit":
+            if kind == "submit":  # ("graded" = an offline submission graded on upload: already counted on the PC)
                 con.execute("UPDATE answers SET submit_count=submit_count+1, last_submitted_at=? "
                             "WHERE session_id=? AND question_id=?", (ts, sid, q["id"]))
             if a["best_code"] is None or score >= a["score"]:  # keep the best attempt
@@ -493,8 +645,9 @@ class CandidateService:
     def finalize_expired(self) -> int:
         """Background job: submit sessions whose time ran out even if the client is gone."""
         n = 0
-        for s in self.db.all("SELECT id, deadline FROM sessions WHERE status='in_progress' AND archived=0"):
-            if parse_iso(s["deadline"]) <= datetime.now(timezone.utc):
+        for s in self.db.all("SELECT id, deadline, mode FROM sessions WHERE status='in_progress' AND archived=0"):
+            grace = OFFLINE_GRACE_SECONDS if s["mode"] == "offline" else 0
+            if parse_iso(s["deadline"]) + timedelta(seconds=grace) <= datetime.now(timezone.utc):
                 self.finish_session(s["id"], "timed_out")
                 n += 1
         return n

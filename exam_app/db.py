@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY,
     session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     question_id INTEGER NOT NULL,
-    kind        TEXT NOT NULL,          -- run | samples | submit | final
+    kind        TEXT NOT NULL,          -- run | samples | submit | final | graded (offline submission)
     code        TEXT NOT NULL,
     stdin       TEXT,
     stdout      TEXT,
@@ -192,6 +192,8 @@ class Database:
                   ("starts_at", "TEXT NOT NULL DEFAULT ''"),          # UTC ISO time, '' = any time
                   ("ends_at", "TEXT NOT NULL DEFAULT ''")],
         "candidates": [("email", "TEXT"), ("machine", "TEXT"), ("registered_at", "TEXT"), ("last_seen_at", "TEXT")],
+        # offline = written in the desktop app and uploaded once at the end; uploaded_at = when that arrived
+        "sessions": [("mode", "TEXT NOT NULL DEFAULT 'online'"), ("uploaded_at", "TEXT")],
     }
 
     def _migrate(self, con) -> None:

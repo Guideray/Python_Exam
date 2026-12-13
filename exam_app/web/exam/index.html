@@ -24,6 +24,7 @@
         <h1 id="login-title">Python Test</h1>
         <p class="desc" id="login-desc" hidden></p>
         <div class="facts" id="login-facts"></div>
+        <div class="attempts" id="login-attempts" hidden></div>
       </div>
       <div class="rules">
         <h2>Before you begin</h2>
@@ -49,7 +50,8 @@
           <div class="me-text"><b id="me-name"></b><span id="me-email"></span></div>
           <button class="linkbtn" id="btn-not-me" type="button">Not you?</button>
         </div>
-        <div class="mt-head"><h2>Your tests</h2><span class="mt-clock" id="mt-clock"></span></div>
+        <div class="mt-head"><h2>Your tests</h2><span class="mt-clock" id="mt-clock"></span>
+          <button type="button" class="iconbtn" id="btn-refresh" title="Refresh: check for new tests and results"><i data-icon="refresh"></i></button></div>
         <div class="mt-list" id="mt-list" tabindex="-1"></div>
         <form class="mt-start" id="login-form" autocomplete="off">
           <label id="code-wrap" hidden>Access code<input id="in-code" maxlength="50" spellcheck="false" placeholder="Given by the invigilator"></label>
@@ -139,6 +141,7 @@
       <div class="result-list" id="result-list" tabindex="0"><table class="result-table" id="result-table"></table></div>
       <p class="muted small">Your answers, every run and the activity log have been saved.</p>
       <div class="result-actions">
+        <button class="btn big" id="btn-result-refresh" hidden><i data-icon="refresh"></i>Send now</button>
         <button class="btn big" id="btn-home"><i data-icon="list-checks"></i>My tests</button>
         <button class="btn primary big" id="btn-exit"><i data-icon="log-out"></i>Exit</button>
       </div>

@@ -93,6 +93,11 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     app = FastAPI(title="PyExam", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.db, app.state.store, app.state.cand, app.state.admin = db, store, cand, admin
+    # The desktop app shows the exam screen from its own files (http://127.0.0.1:<port>) and calls the candidate
+    # API here. Only this PC's own origin is allowed, and no cookies: the admin portal stays same-site only.
+    from fastapi.middleware.cors import CORSMiddleware
+    app.add_middleware(CORSMiddleware, allow_origin_regex=r"^http://127\.0\.0\.1:\d+$", allow_credentials=False,
+                       allow_methods=["GET", "POST"], allow_headers=["Content-Type", "X-Session-Token"], max_age=3600)
 
     @app.exception_handler(ExamError)
     async def _exam_error(_req, exc: ExamError):
@@ -197,10 +202,22 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     def my_tests(data: dict = Body(...)):
         return cand.my_tests(data.get("email", ""))
 
+    @app.post("/api/my-result")
+    def my_result(data: dict = Body(...)):
+        return cand.my_result(data.get("email", ""), data.get("attempt_id"))
+
     @app.post("/api/start")
     def start(request: Request, data: dict = Body(...)):
         return cand.login_profile(data.get("exam_id"), data.get("email", ""), data.get("access_code", ""),
-                                  str(data.get("machine", ""))[:80], client_ip(request))
+                                  str(data.get("machine", ""))[:80], client_ip(request), bool(data.get("offline")))
+
+    @app.post("/api/heartbeat")
+    def heartbeat(data: dict = Body(default={}), token: str = Depends(token_of)):
+        return cand.heartbeat(token, data)
+
+    @app.post("/api/upload")
+    def upload(data: dict = Body(...), token: str = Depends(token_of)):
+        return cand.upload(token, data)
 
     @app.get("/api/state")
     def state(token: str = Depends(token_of)):

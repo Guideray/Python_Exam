@@ -105,8 +105,22 @@ Use a relative path from the app folder or a full path such as `D:/PyExam/data/p
 | Excel / JSON import | Parsed in memory, then written to SQLite — no question files on the server |
 | Excel / JSON export | Generated in memory for download only |
 | Admin portal | No `localStorage` / `sessionStorage` for exam content |
-| Candidate app | Answers saved to the server (SQLite); no question data in the browser |
+| Candidate app (desktop) | During a test: `%LOCALAPPDATA%\PyExam\offline.db` (SQLite) on the PC, uploaded to the server once at the end; kept until the server has it, then pruned to the last 5 attempts |
+| Candidate app (browser) | Answers saved to the server (SQLite); no question data in browser storage |
 | `pyexam.json` | Desktop shell only (server URL, exit password, name/email) — not exam content |
+
+### Offline test writing (desktop app)
+
+To keep the load on the server low, the desktop app writes a test on the PC and talks to the server only at the start and the end:
+
+- **Start:** the server opens the attempt and sends the questions with their visible examples. Hidden tests and correct MCQ answers never leave the server.
+- **While writing:** autosave, typing history, *Run*, *Run samples*, *Submit answer* and warnings all go to the local SQLite file. Code runs on the PC. *Submit answer* checks the visible examples and keeps that version; the hidden tests are run when the test is uploaded.
+- **Once a minute:** a small signal (new warnings only) keeps the admin's live view current and brings back added time, or an end or reset by the admin.
+- **Finish:** everything is uploaded once and graded on the server against all tests; the best of the last 5 submitted versions counts. With no network the attempt stays on the PC and is sent automatically every 30 s and on the next start (or with **Send now** on the result screen). The server waits 30 minutes after the deadline for an offline attempt before closing it; a later upload is still accepted and the score is worked out again.
+- **Restart:** the app reopens the attempt from the PC with the same deadline, even with no network.
+- The exam screen and editor are bundled with the app and served on `127.0.0.1`, so a test can be finished without the server. The browser version (`/exam/`) still saves to the server as before.
+
+**Refresh:** the ⟳ button next to *Your tests* checks at once for new tests, retakes and results (the list also refreshes by itself every 30 s).
 
 ## Admin portal
 
@@ -160,7 +174,7 @@ Use a relative path from the app folder or a full path such as `D:/PyExam/data/p
 - **Task Manager:** turned off for that Windows user while a test is in progress (so PyExam can't be ended from Ctrl+Alt+Del), and turned back on when the test ends, when PyExam closes, on the next start after a crash, and on uninstall.
 - **Only way out:** finishing the test. Closing the window is blocked; the invigilator can still close it with `Ctrl+Shift+F12` and the exit password.
 - **Paste:** text from outside the test is blocked. Text copied inside the test can be pasted.
-- **Timer:** the server's clock decides. When time runs out the test is submitted automatically, even if the PC is switched off.
+- **Timer:** the server's clock decides (the app re-syncs it every minute). When time runs out the test is submitted automatically, even if the PC is switched off.
 - **Crash or restart:** the candidate opens PyExam again and continues with the same deadline. A second copy of the session gets signed out.
 - **Invigilator exit:** `Ctrl+Shift+F12` and the exit password. If the server can't be reached, the local password in `pyexam.json` works (default `admin123`).
 - **Code runner:** student code runs in a separate process with a time limit and an output limit. File access outside its own folder, starting processes, networking and ctypes are blocked. Errors come back instantly as a short traceback. Missing `input()` data gets a hint.

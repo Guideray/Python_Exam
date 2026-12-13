@@ -397,3 +397,171 @@ def test_task_manager_lock_is_always_put_back(monkeypatch):
             winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\PyExamTest")
         except OSError:
             pass
+
+
+def test_completed_result_and_retake_attempts_list(client):
+    c = client
+    admin_login(c)
+    c.post("/api/register", json={"name": "Asha Rao", "email": "asha@example.com", "machine": "LAB-2"})
+    c.post("/api/register", json={"name": "Other One", "email": "other@example.com", "machine": "LAB-3"})
+    eid = c.post("/admin/api/exams", json={"title": "Retake me", "duration_minutes": 30}).json()["id"]
+    c.post(f"/admin/api/exams/{eid}/questions", json={"type": "mcq", "title": "q", "options": ["a", "b"], "correct": [0]})
+    c.post(f"/admin/api/exams/{eid}/active", json={"active": True})
+    mine = lambda email="asha@example.com": {t["id"]: t for t in
+                                            c.post("/api/my-tests", json={"email": email}).json()["tests"]}[eid]
+    start = lambda: c.post("/api/start", json={"exam_id": eid, "email": "asha@example.com"}).json()
+    finish = lambda tok: c.post("/api/finish", headers={"X-Session-Token": tok}, json={})
+
+    assert mine()["attempts"] == [] and mine()["retake"] is False
+    first = start()
+    finish(first["token"])
+    t = mine()
+    assert t["state"] == "completed" and [a["no"] for a in t["attempts"]] == [1] and not t["retake"]
+    first_id = t["attempts"][0]["id"]
+    # the finished attempt's result can be opened again from the test list
+    r = c.post("/api/my-result", json={"email": "asha@example.com", "attempt_id": first_id}).json()
+    assert r["screen"] == "result" and r["attempt_no"] == 1 and r["result"]["max_score"] == t["attempts"][0]["max_score"]
+    # nobody else can open it
+    assert c.post("/api/my-result", json={"email": "other@example.com", "attempt_id": first_id}).status_code == 404
+
+    # the admin allows a retake: the test opens again, tagged as a retake, and attempt 1 stays listed
+    assert c.post(f"/admin/api/sessions/{first_id}/reset").status_code == 200
+    t = mine()
+    assert t["state"] == "open" and t["retake"] is True and t["attempt"] is None
+    assert [(a["no"], a["status"], a["archived"]) for a in t["attempts"]] == [(1, "completed", True)]
+    second = start()
+    assert second["screen"] == "exam"
+    t = mine()
+    assert t["state"] == "in_progress" and not t["retake"] and t["attempt"]["no"] == 2
+    finish(second["token"])
+    t = mine()
+    assert t["state"] == "completed" and [(a["no"], a["status"]) for a in t["attempts"]] == [(1, "completed"), (2, "completed")]
+    r2 = c.post("/api/my-result", json={"email": "asha@example.com", "attempt_id": t["attempts"][1]["id"]}).json()
+    assert r2["attempt_no"] == 2
+    # both attempts are still there for the admin too
+    cid = next(p["id"] for p in c.get("/admin/api/candidates").json()["candidates"] if p["email"] == "asha@example.com")
+    assert len(c.get(f"/admin/api/candidates/{cid}").json()["attempts"]) == 2
+
+
+def _offline_setup(client, tmp_path, name="off"):
+    from exam_app.offline import OfflineStore, TransportError
+    c = client
+    state = {"down": False}
+
+    def transport(server, path, data, token):
+        if state["down"]:
+            raise TransportError("not reachable", 0)
+        r = c.post("/api/" + path, json=data, headers={"X-Session-Token": token})
+        if r.status_code >= 400:
+            raise TransportError(r.json().get("detail", ""), r.status_code)
+        return r.json()
+
+    store = OfflineStore(tmp_path / f"{name}.db", transport)
+    return store, state
+
+
+def test_offline_attempt_is_written_on_the_pc_and_graded_on_upload(client, tmp_path):
+    c = client
+    admin_login(c)
+    store, net = _offline_setup(c, tmp_path)
+    c.post("/api/register", json={"name": "Off Line", "email": "off@example.com", "machine": "PC-9"})
+    exam = c.app.state.store.get_exam(1)
+    st = c.post("/api/start", json={"exam_id": 1, "email": "off@example.com", "offline": True}).json()
+    assert st["offline"]["run_timeout"] and st["screen"] == "exam"
+    raw = json.dumps(st)
+    assert '"tests"' not in raw and '"correct"' not in raw and "reference_solution" not in raw  # never on the PC
+    tok = st["token"]
+    sid = st["offline"]["session_id"]
+    assert store.begin("http://server", st)["ok"] and store.current()["token"] == tok
+    code_q = next(q for q in exam["questions"] if q["type"] == "code")
+    mcq_q = next(q for q in exam["questions"] if q["type"] == "mcq")
+    db = c.app.state.db
+
+    # writing: everything stays on the PC, the server sees nothing
+    store.call(tok, "save_code", {"qid": code_q["id"], "code": "print('draft')"})
+    run = store.call(tok, "run", {"qid": code_q["id"], "code": "print(6*7)", "stdin": ""})
+    assert run["stdout"].strip() == "42"
+    sub = store.call(tok, "submit", {"qid": code_q["id"], "code": code_q["reference_solution"]})
+    assert sub["local"] and sub["score"] is None and sub["passed"] == sub["total"]  # visible examples only
+    store.call(tok, "answer_mcq", {"qid": mcq_q["id"], "choices": mcq_q["correct"]})
+    assert store.call(tok, "event", {"type": "focus_lost", "detail": "x"})["violations"] == 1
+    # (the server only has the starter code it filled in at the start)
+    assert db.scalar("SELECT COUNT(*) FROM answers WHERE session_id=? AND (choices IS NOT NULL OR code != '' AND code NOT IN "
+                     "(SELECT starter_code FROM questions))", (sid,)) == 0
+    assert db.scalar("SELECT COUNT(*) FROM code_snapshots WHERE session_id=?", (sid,)) == 0
+    assert db.scalar("SELECT COUNT(*) FROM runs WHERE session_id=?", (sid,)) == 0
+    state = store.call(tok, "state")
+    assert state["screen"] == "exam" and state["answers"][code_q["id"]]["submit_count"] == 1
+    # opened again on this PC (new token from the server): the work written here is kept
+    st2 = c.post("/api/start", json={"exam_id": 1, "email": "off@example.com", "offline": True}).json()
+    assert st2["token"] != tok and store.begin("http://server", st2)["resumed"]
+    tok = st2["token"]
+    assert store.call(tok, "state")["answers"][code_q["id"]]["submit_count"] == 1
+
+    # the minute signal: only new warnings travel, and added time comes back
+    c.post(f"/admin/api/sessions/{sid}/extend", json={"minutes": 10})
+    before = store.call(tok, "state")["remaining_seconds"]
+    assert store.heartbeat(tok)["status"] == "in_progress"
+    assert store.call(tok, "state")["remaining_seconds"] >= before + 9 * 60
+    assert db.scalar("SELECT COUNT(*) FROM events WHERE session_id=? AND type='focus_lost'", (sid,)) == 1
+    store.heartbeat(tok)  # sent once only
+    assert db.scalar("SELECT COUNT(*) FROM events WHERE session_id=? AND type='focus_lost'", (sid,)) == 1
+
+    # finish with no network: kept on the PC, sent later
+    net["down"] = True
+    done = store.call(tok, "finish", {"reason": "submitted"})
+    assert done["screen"] == "result" and done["pending_upload"]
+    assert store.upload(tok) is False and store.pending() == [tok]
+    net["down"] = False
+    assert store.upload(tok) is True and store.pending() == []
+    res = store.call(tok, "state")
+    assert res["screen"] == "result" and not res.get("pending_upload")
+    s = db.one("SELECT * FROM sessions WHERE id=?", (sid,))
+    expected = code_q["points"] + mcq_q["points"]
+    assert s["status"] == "completed" and s["uploaded_at"] and s["mode"] == "offline"
+    assert abs(s["score"] - expected) < 0.01  # hidden tests graded on the server
+    assert db.scalar("SELECT COUNT(*) FROM code_snapshots WHERE session_id=?", (sid,)) >= 2
+    assert db.scalar("SELECT COUNT(*) FROM runs WHERE session_id=? AND kind='run'", (sid,)) == 1
+    # sending again changes nothing
+    again = c.post("/api/upload", json=store.bundle(tok), headers={"X-Session-Token": tok}).json()
+    assert again["result"]["score"] == s["score"]
+    assert db.scalar("SELECT COUNT(*) FROM runs WHERE session_id=? AND kind='run'", (sid,)) == 1
+
+
+def test_offline_attempt_reset_for_retake_while_writing(client, tmp_path):
+    c = client
+    admin_login(c)
+    store, _ = _offline_setup(c, tmp_path, "reset")
+    c.post("/api/register", json={"name": "Re Take", "email": "re@example.com"})
+    st = c.post("/api/start", json={"exam_id": 1, "email": "re@example.com", "offline": True}).json()
+    store.begin("http://server", st)
+    c.post(f"/admin/api/sessions/{st['offline']['session_id']}/reset")
+    assert store.heartbeat(st["token"])["status"] == "reset"
+    assert store.current() is None  # dropped here; the person can start the retake
+    mine = {t["id"]: t for t in c.post("/api/my-tests", json={"email": "re@example.com"}).json()["tests"]}
+    assert mine[1]["retake"] is True
+
+
+def test_offline_attempt_closed_by_server_still_takes_late_upload(client, tmp_path):
+    from exam_app.service import OFFLINE_GRACE_SECONDS
+    c = client
+    store, net = _offline_setup(c, tmp_path, "late")
+    c.post("/api/register", json={"name": "Late One", "email": "late@example.com"})
+    st = c.post("/api/start", json={"exam_id": 1, "email": "late@example.com", "offline": True}).json()
+    store.begin("http://server", st)
+    sid = st["offline"]["session_id"]
+    exam = c.app.state.store.get_exam(1)
+    mcq = next(q for q in exam["questions"] if q["type"] == "mcq")
+    store.call(st["token"], "answer_mcq", {"qid": mcq["id"], "choices": mcq["correct"]})
+    db = c.app.state.db
+    # deadline long gone and the PC never uploaded: the server closes it after the grace time
+    db.execute("UPDATE sessions SET deadline=? WHERE id=?",
+               ("2000-01-01T00:00:00+00:00", sid))
+    assert c.app.state.cand.finalize_expired() == 1
+    assert db.one("SELECT score FROM sessions WHERE id=?", (sid,))["score"] == 0
+    # the PC comes back online and sends it: the score is worked out again
+    store._exec("UPDATE attempts SET deadline=? WHERE token=?", ("2000-01-01T00:00:00+00:00", st["token"]))
+    store.call(st["token"], "state")  # time is up here too -> finished
+    assert store.upload(st["token"])
+    assert db.one("SELECT score FROM sessions WHERE id=?", (sid,))["score"] == mcq["points"]
+    assert OFFLINE_GRACE_SECONDS >= 600
