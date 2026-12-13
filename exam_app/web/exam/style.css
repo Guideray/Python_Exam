@@ -75,7 +75,7 @@ kbd { background: var(--bg-4); border: 1px solid var(--border); border-bottom-wi
 #screen-login { overflow: hidden; }
 .start { flex: 1; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(380px, 1fr); height: 100vh; overflow: hidden; }
 .start-left {
-  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable;
   padding: clamp(20px, 4.5vh, 48px) clamp(28px, 5vw, 80px);
   background:
     radial-gradient(1200px 600px at -10% -20%, rgba(55, 148, 255, .16), transparent 60%),
@@ -92,7 +92,7 @@ kbd { background: var(--bg-4); border: 1px solid var(--border); border-bottom-wi
 .fact { background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; padding: clamp(8px, 1.2vh, 14px) clamp(14px, 1.2vw, 22px); min-width: clamp(110px, 8vw, 150px); }
 .fact b { display: block; font-size: clamp(17px, min(2.8vh, 1.5vw), 28px); color: #fff; font-variant-numeric: tabular-nums; }
 .fact span { font-size: clamp(12px, 0.75vw, 14px); color: var(--text-dim); }
-.rules { margin-top: clamp(16px, 4vh, 40px); flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rules { margin-top: clamp(16px, 4vh, 40px); flex: none; display: flex; flex-direction: column; max-width: 860px; }
 .rules h2 { margin: 0 0 clamp(10px, 1.6vh, 18px); font-size: clamp(13px, 0.85vw, 16px); color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
 ol.instructions { list-style: none; counter-reset: rule; margin: 0; padding: 0; display: grid; gap: clamp(6px, 1.6vh, 16px); }
 ol.instructions li {
@@ -117,9 +117,9 @@ ol.instructions li::before {
 .signin .warn-default { margin-top: 10px; }
 
 @media (max-width: 900px) {
-  .start { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .start-left { border-right: none; border-bottom: 1px solid var(--border); }
-  .rules, .start-left .hint { display: none; }
+  .start { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; min-height: 100vh; overflow: visible; }
+  .start-left { border-right: none; border-bottom: 1px solid var(--border); overflow: visible; }
+  #screen-login { overflow: auto; }
   .start-right { overflow: auto; align-items: flex-start; }
 }
 
@@ -411,7 +411,7 @@ pre.ctab-panel { font-size: 13px; white-space: pre-wrap; word-break: break-word;
 .mt-card.is-retake { border-left-color: var(--yellow); }
 
 /* the person's attempts at the chosen test (several after a retake) */
-.attempts { margin-top: clamp(14px, 2.4vh, 26px); max-width: 760px; }
+.attempts { margin-top: clamp(18px, 3.4vh, 34px); max-width: 860px; padding-bottom: 8px; }
 .attempts h2 { margin: 0 0 8px; font-size: clamp(13px, 0.85vw, 16px); color: var(--text-dim); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
 .att-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
 .att-row.current { border-color: var(--accent); }

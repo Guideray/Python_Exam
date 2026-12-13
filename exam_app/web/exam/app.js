@@ -376,7 +376,7 @@ function renderHome() {
     fact(e.question_count, e.mcq_count && e.coding_count ? `Questions (${e.coding_count} coding · ${e.mcq_count} MCQ)` : "Questions") +
     fact(+e.total_points.toFixed(2), "Total points") +
     (e.starts_at || e.ends_at ? fact(schedText(e), "Scheduled") : fact("Python 3", "Language"));
-  $("login-instructions").innerHTML = e.instructions.map((i) => `<li>${esc(i)}</li>`).join("");
+  $("login-instructions").innerHTML = shownInstructions(e.instructions).map((i) => `<li>${esc(i)}</li>`).join("");
   renderAttempts(e);
   // start area
   const st = liveState(e), canGo = st === "open" || st === "in_progress";
@@ -395,6 +395,25 @@ function renderHome() {
 }
 
 // Every attempt at the chosen test. After the admin allows a retake the earlier attempts stay listed here.
+// In the PyExam app a test is written on this computer and graded when it is finished, so older wording that
+// says "Submit grades against all tests" (stored with tests made earlier) is put right here.
+function shownInstructions(list) {
+  if (!DESKTOP_BOOT) return list;
+  const out = [];
+  for (const line of list) {
+    if (/hidden/i.test(line) && /submit|grade|checked/i.test(line)) {
+      if (!out.some((l) => l.startsWith("Submit answer"))) {
+        out.push("Submit answer checks your code against the visible examples and keeps that version. You can submit many times.");
+      }
+      out.push("When you finish, every answer is graded against all tests, including hidden ones. Your best submitted answer counts.");
+    } else if (/^Submit answer saves/i.test(line)) {
+      continue;  // covered by the line above
+    } else out.push(line);
+  }
+  out.push("Your work is kept on this computer during the test and sent to the server once, when you finish. If the network drops, carry on: nothing is lost.");
+  return out;
+}
+
 const ATTEMPT_STATUS = { completed: "Completed", in_progress: "In progress", stopped: "Stopped for a retake" };
 function latestResult(t) {
   return [...(t.attempts || [])].reverse().find((a) => a.status === "completed") || null;
