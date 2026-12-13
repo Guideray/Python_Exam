@@ -65,7 +65,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     admin.ensure_default_admin()
     store.seed_sample()
 
-    installer_info = startup_installer_report()
+    installer_startup = startup_installer_report()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -77,7 +77,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                     pass
                 await asyncio.sleep(5)
         task = asyncio.create_task(sweeper())
-        inst = "installer=ok" if installer_info.get("ok") else "installer=missing"
+        inst = "installer=ok" if installer_startup.get("ok") else "installer=missing"
         db.log_event(None, "server_start", f"version={__version__} {inst} db={DB_PATH}")
         yield
         task.cancel()
@@ -546,7 +546,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         }
 
     @app.get(f"{base}/installer")
-    def installer_info(request: Request, a: dict = A):
+    def installer_meta(request: Request, a: dict = A):
         setup = _installer_download_url(request)
         return {"available": bool(setup), "url": setup}
 
