@@ -41,7 +41,8 @@ def resource_dir() -> Path:
 
 
 def _resolve_path(value: str) -> Path:
-    p = Path(value.strip())
+    raw = os.path.expanduser(value.strip())
+    p = Path(raw)
     if not p.is_absolute():
         p = app_root() / p
     return p.resolve()
