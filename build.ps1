@@ -6,6 +6,8 @@ Set-Location $PSScriptRoot
 if (-not (Test-Path .venv)) { uv venv .venv --python 3.12 }
 uv pip install --python .venv\Scripts\python.exe -q -e ".[dev]"
 $py = ".venv\Scripts\python.exe"
+& $py -m exam_app.client_defaults write-from-ini config.server.ini
+if ($LASTEXITCODE -ne 0) { throw "client_defaults failed" }
 
 # 1. the app itself (PyExam.exe + PyExam Admin.exe) into build\app
 Remove-Item -Recurse -Force build -ErrorAction SilentlyContinue

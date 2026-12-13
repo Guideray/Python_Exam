@@ -328,7 +328,7 @@ def main(argv=None) -> None:
         _serve_local(int(argv[1]))
         return
 
-    from .config import APP_TITLE, load_shell_config
+    from .config import APP_TITLE, load_shell_config, save_shell_config
     from .single import acquire_or_focus
 
     _install_error_log()
@@ -341,8 +341,14 @@ def main(argv=None) -> None:
     p.add_argument("--dev", action="store_true", help="normal window without lockdown")
     a, _ = p.parse_known_args(argv)
 
+    from .client_defaults import bundled_server_url
+
     cfg = load_shell_config()
-    configured = (a.server or cfg.get("server_url") or "").strip().rstrip("/")
+    baked = bundled_server_url()
+    if baked and not (a.server or cfg.get("server_url") or "").strip():
+        cfg["server_url"] = baked
+        save_shell_config(cfg)
+    configured = (a.server or cfg.get("server_url") or baked or "").strip().rstrip("/")
     if configured and not configured.startswith(("http://", "https://")):
         configured = "http://" + configured
 

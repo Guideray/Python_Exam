@@ -20,6 +20,7 @@ import threading
 from pathlib import Path
 
 from exam_app import __version__
+from exam_app.client_defaults import installer_default_server_url
 from exam_app.install import Layout, install, installed_profile, installed_version, register_online, running_apps
 
 EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
@@ -248,7 +249,8 @@ def main() -> None:
     p.add_argument("--no-launch", action="store_true", help="(with --silent) do not open PyExam afterwards")
     a, _ = p.parse_known_args()
     layout = Layout()
-    server = (a.server or server_from_side_file()).strip()
+    baked = installer_default_server_url(Path(getattr(sys, "_MEIPASS", "")) if getattr(sys, "frozen", False) else None)
+    server = (a.server or server_from_side_file() or baked).strip()
     if a.silent:
         if running_apps():
             sys.exit(2)

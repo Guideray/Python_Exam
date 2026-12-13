@@ -22,6 +22,7 @@ INSTALLER_EXE_PATH: Path | None = None
 INSTALLER_FETCH_URL = ""
 DEFAULT_PORT = 8000
 SERVER_BIND_HOST = "127.0.0.1"
+PUBLIC_CLIENT_URL = ""
 
 
 def is_frozen() -> bool:
@@ -114,8 +115,20 @@ def _load_ini() -> ConfigParser:
     return cp
 
 
+def client_server_url_from_request(request) -> str:
+    """URL lab PCs and pyexam.json should use (public domain when configured)."""
+    if PUBLIC_CLIENT_URL:
+        return PUBLIC_CLIENT_URL.rstrip("/")
+    base = str(request.base_url).rstrip("/")
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if proto == "https" and base.startswith("http://"):
+        base = "https://" + base[len("http://") :]
+    return base
+
+
 def _apply_ini() -> None:
-    global ACTIVE_PROFILE, DATA_DIR, DB_PATH, INSTALLER_EXE_PATH, INSTALLER_FETCH_URL, DEFAULT_PORT, SERVER_BIND_HOST
+    global ACTIVE_PROFILE, DATA_DIR, DB_PATH, INSTALLER_EXE_PATH, INSTALLER_FETCH_URL
+    global DEFAULT_PORT, SERVER_BIND_HOST, PUBLIC_CLIENT_URL
     load_env_file()
     cp = _load_ini()
     ACTIVE_PROFILE = cp.get("pyexam", "profile", fallback="dev")
@@ -148,6 +161,13 @@ def _apply_ini() -> None:
         INSTALLER_FETCH_URL = cp.get("installer", "fetch_url", fallback="").strip()
     except NoSectionError:
         INSTALLER_FETCH_URL = ""
+    pub = os.environ.get("PYEXAM_PUBLIC_URL", "").strip()
+    if not pub:
+        try:
+            pub = cp.get("client", "public_url", fallback="").strip()
+        except NoSectionError:
+            pub = ""
+    PUBLIC_CLIENT_URL = pub.rstrip("/")
     if not INSTALLER_FETCH_URL:
         INSTALLER_FETCH_URL = os.environ.get("PYEXAM_INSTALLER_FETCH_URL", "").strip()
 
