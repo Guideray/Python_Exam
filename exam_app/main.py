@@ -94,26 +94,6 @@ OFFLINE_PAGE = f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_PAGE_STYLE
 {_PAGE_SCRIPT}<script>setInterval(()=>window.pywebview&&window.pywebview.api.retry(),8000)</script></body></html>"""
 
 
-def _legacy_exam_bootstrap_js(boot: dict) -> str:
-    """Works with older exam app.js on the server (no hash / __PYEXAM_BOOT__ support)."""
-    payload = json.dumps(boot)
-    return (
-        "(function(){var b="
-        + payload
-        + ";window.__PYEXAM_BOOT__=b;if(!b.profile||!b.profile.email)return;"
-        "if(typeof shell!=='undefined'&&shell.call){var _c=shell.call.bind(shell);"
-        "shell.call=function(){var n=arguments[0],a=[].slice.call(arguments,1);"
-        "if(n==='profile')return Promise.resolve(b.profile);"
-        "if(n==='machine_name')return Promise.resolve(b.machine||'');"
-        "return _c.apply(shell,[n].concat(a));};}"
-        "if(typeof S!=='undefined')S.profile=b.profile;"
-        "function go(n){var f=document.getElementById('profile-form');if(f)f.hidden=true;"
-        "if(typeof showLogin==='function'){showLogin();return;}"
-        "if(n<12)setTimeout(function(){go(n+1);},250);}"
-        "go(0);})();"
-    )
-
-
 _job_handle = None
 
 
@@ -261,56 +241,30 @@ class Shell:
         self._close()
         return {"ok": True}
 
-    def _desktop_bootstrap(self) -> dict:
-        """Profile and machine name for the exam page (pywebview API is unreliable on remote URLs)."""
+    def _saved_profile(self) -> dict | None:
+        """The person this copy was installed for (pyexam.json in the install folder)."""
         from .config import load_shell_config
 
-        cfg = load_shell_config()
-        prof = cfg.get("profile") or self._cfg.get("profile") or {}
-        if not prof.get("email"):
-            prof = self._cfg.get("profile") or {}
-        return {
-            "profile": {"name": prof.get("name", ""), "email": prof.get("email", "")} if prof.get("email") else {},
-            "machine": platform.node(),
-        }
+        for prof in (load_shell_config().get("profile"), self._cfg.get("profile")):
+            if isinstance(prof, dict) and prof.get("email"):
+                return {"name": str(prof.get("name", "")), "email": str(prof["email"])}
+        return None
 
     def _exam_page_url(self, base: str) -> str:
+        """Exam page address. The person is passed in the URL fragment, which stays on this PC (browsers never
+        send it to the server), so the page knows who it is for without waiting for the pywebview bridge."""
         from . import __version__
 
-        boot = self._desktop_bootstrap()
-        prefix = f"{base.rstrip('/')}/exam/?v={__version__}"
-        if boot.get("profile", {}).get("email"):
+        url = f"{base.rstrip('/')}/exam/?v={__version__}"
+        prof = self._saved_profile()
+        if prof:
+            boot = {"profile": prof, "machine": platform.node()}
             raw = base64.urlsafe_b64encode(json.dumps(boot, separators=(",", ":")).encode()).decode().rstrip("=")
-            return f"{prefix}#pyexam={raw}"
-        return prefix
+            url += f"#pyexam={raw}"
+        return url
 
     def profile(self):
-        """Install-time profile from pyexam.json, else last person registered on this PC on the server."""
-        import os
-        import urllib.parse
-
-        boot = self._desktop_bootstrap()
-        p = boot.get("profile") or {}
-        if p.get("email"):
-            self._cfg["profile"] = dict(p)
-            return dict(p)
-        p = self._cfg.get("profile") or {}
-        if p.get("email"):
-            return {"name": p.get("name", ""), "email": p.get("email", "")}
-        if self._server:
-            for machine in (platform.node(), os.environ.get("COMPUTERNAME", "")):
-                machine = str(machine or "").strip()
-                if not machine:
-                    continue
-                try:
-                    q = urllib.parse.urlencode({"machine": machine})
-                    body = _http(self._server + "/api/client-identity?" + q, timeout=4)
-                    if body.get("email"):
-                        self._cfg["profile"] = {"name": body.get("name", ""), "email": body["email"]}
-                        return dict(self._cfg["profile"])
-                except Exception:
-                    continue
-        return None
+        return self._saved_profile()
 
     def save_profile(self, name, email, password=""):
         """Register on the server and persist profile in pyexam.json."""
@@ -320,7 +274,8 @@ class Shell:
             return {"ok": False, "error": "Please enter your full name."}
         if not valid_email(email):
             return {"ok": False, "error": "Please enter a valid email address."}
-        if self.profile():
+        current = self.profile()
+        if current and current["email"] != email:  # changing the person needs the invigilator ("Not you?")
             ok, error = self._check_password(password)
             if not ok:
                 return {"ok": False, "error": error}
@@ -339,7 +294,6 @@ class Shell:
             return {"ok": False, "error": "Could not reach the test server. Ask the invigilator."}
         prof = {"name": name, "email": email}
         self._cfg["profile"] = prof
-        self._cfg.pop("_legacy_profile", None)
         from .config import write_pyexam_json
         write_pyexam_json(self._configured or self._server or "", prof)
         return {"ok": True, "profile": prof}
@@ -495,10 +449,6 @@ def main(argv=None) -> None:
     from .single import acquire_or_focus
 
     _install_error_log()
-    from .config import load_shell_config as _migrate_config
-
-    _migrate_config()  # rewrite legacy pyexam.json before the window opens
-
     if not acquire_or_focus("PyExamSecureTest", APP_TITLE):
         return  # already open: it was brought to the front
 
@@ -618,16 +568,7 @@ def main(argv=None) -> None:
 
     window.events.closed += hard_exit  # end at once: reopening the app right away must always work
 
-    def on_loaded():
-        shell._cancel_nav_timer()
-        boot = shell._desktop_bootstrap()
-        if boot.get("profile", {}).get("email"):
-            try:
-                window.evaluate_js(_legacy_exam_bootstrap_js(boot))
-            except Exception:
-                pass
-
-    window.events.loaded += on_loaded
+    window.events.loaded += lambda: shell._cancel_nav_timer()
 
     def on_started():
         if kiosk:

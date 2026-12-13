@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import filecmp
 import logging
 import shutil
 import urllib.request
@@ -23,24 +24,32 @@ def publish_destination() -> Path:
     return app_root() / "downloads" / STANDARD_NAME
 
 
-def ensure_installer_available() -> Path | None:
-    """Copy bundled/dist installer to the publish target if needed. Runs on every server start."""
-    dst = publish_destination()
-    if dst.is_file() and dst.stat().st_size > 100_000:
-        return dst
+def _usable(p: Path) -> bool:
+    return p.is_file() and p.stat().st_size > 100_000
 
-    dst.parent.mkdir(parents=True, exist_ok=True)
+
+def ensure_installer_available() -> Path | None:
+    """Publish the installer that ships with this code. Runs on every server start.
+
+    The bundled copy (from git) always wins: an older file left at the publish target is replaced, so after
+    `git pull` and a restart people download the matching app, not a stale one."""
+    dst = publish_destination()
     bundled = resource_dir() / "bundled" / STANDARD_NAME
     src_dist = app_root() / "dist" / STANDARD_NAME
 
     for src in (bundled, src_dist):
-        if src.is_file() and src.stat().st_size > 100_000:
+        if _usable(src):
+            if _usable(dst) and (src.resolve() == dst.resolve() or filecmp.cmp(src, dst, shallow=False)):
+                return dst
+            dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
             msg = f"Published installer {src} -> {dst}"
             log.info(msg)
             print(msg, flush=True)
             return dst
 
+    if _usable(dst):
+        return dst
     url = (INSTALLER_FETCH_URL or "").strip()
     if url:
         try:

@@ -6,6 +6,8 @@ downloads/*.exe
 __pycache__/
 *.pyc
 *.spec
+!PyExam.spec
+!PyExamSetup.spec
 pyexam.json
 .env
 *.egg-info/

@@ -315,11 +315,47 @@ def test_canonical_client_server_url_rejects_ip():
     assert canonical_client_server_url("http://py-exam.guideray.in") == "http://py-exam.guideray.in"
 
 
-def test_register_and_client_identity(client):
+def test_register_updates_person_and_no_identity_lookup(client):
     c = client
     c.post("/api/register", json={"name": "Lab PC One", "email": "lab1@example.com", "machine": "DESK-07"})
-    c.post("/api/register", json={"name": "Lab PC Two", "email": "lab2@example.com", "machine": "DESK-08"})
-    c.post("/api/register", json={"name": "Updated Name", "email": "lab1@example.com", "machine": "DESK-07"})
-    who = c.get("/api/client-identity", params={"machine": "DESK-07"}).json()
-    assert who["email"] == "lab1@example.com" and who["name"] == "Updated Name"
-    assert c.get("/api/client-identity", params={"machine": "UNKNOWN"}).json()["email"] == ""
+    r = c.post("/api/register", json={"name": "Updated Name", "email": "lab1@example.com", "machine": "DESK-07"}).json()
+    assert r["name"] == "Updated Name" and r["email"] == "lab1@example.com"
+    assert c.post("/api/my-tests", json={"email": "lab1@example.com"}).status_code == 200
+    # nobody can look up a person's name and email from a computer name
+    assert c.get("/api/client-identity", params={"machine": "DESK-07"}).status_code == 404
+
+
+def test_desktop_app_passes_installed_person_to_exam_page(tmp_path, monkeypatch):
+    import base64
+    import json
+
+    from exam_app import config, main
+    cfg_file = tmp_path / "pyexam.json"
+    config.write_pyexam_json("http://py-exam.guideray.in", {"name": "Priya Sharma", "email": "priya@example.com"},
+                             path=cfg_file)
+    monkeypatch.setattr(config, "SHELL_CONFIG_PATH", cfg_file)
+    shell = main.Shell("http://py-exam.guideray.in", kiosk=False, local_cfg={})
+    assert shell.profile() == {"name": "Priya Sharma", "email": "priya@example.com"}
+    url = shell._exam_page_url("http://py-exam.guideray.in")
+    raw = url.split("#pyexam=", 1)[1]
+    boot = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    assert boot["profile"]["email"] == "priya@example.com"
+    # saving the same person again needs no invigilator password
+    shell._server = ""
+    assert shell.save_profile("Priya Sharma", "priya@example.com")["error"].startswith("Cannot reach")
+
+
+def test_stale_published_installer_is_replaced(tmp_path, monkeypatch):
+    from exam_app import installer_asset
+    res = tmp_path / "res"
+    (res / "bundled").mkdir(parents=True)
+    (res / "bundled" / "PyExam-Setup.exe").write_bytes(b"new" * 50_000)
+    dst = tmp_path / "pub" / "PyExam-Setup.exe"
+    dst.parent.mkdir()
+    dst.write_bytes(b"old" * 50_000)
+    monkeypatch.setattr(installer_asset, "resource_dir", lambda: res)
+    monkeypatch.setattr(installer_asset, "app_root", lambda: tmp_path)
+    monkeypatch.setattr(installer_asset, "publish_destination", lambda: dst)
+    assert installer_asset.ensure_installer_available() == dst
+    assert dst.read_bytes().startswith(b"new")
+

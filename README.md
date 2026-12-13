@@ -13,16 +13,19 @@ All data lives in one SQLite file on the server: `data\pyexam.db`. Candidates' c
 
 Build once with `build.ps1`. The result is **one file: `dist\PyExam-Setup.exe`**. Send it to anyone; it runs on any Windows PC without Python and without admin rights.
 
-**Installing:** double-click `PyExam-Setup.exe`. Setup asks for the person's **full name and email** once, installs PyExam for that Windows user, and adds **PyExam** and **PyExam Admin** to the desktop and Start menu. The name and email are saved with the app and in the database (as soon as PyExam connects), so each person sees only their own tests. Running a newer setup later updates the app and keeps the person, tests and results. Remove it in **Windows Settings › Apps › PyExam › Uninstall**.
+**Installing:** double-click `PyExam-Setup.exe`. Setup asks for the person's **full name and email** once, installs PyExam for that Windows user, and adds **PyExam** to the desktop and Start menu. The name and email are saved with the app (`pyexam.json` in the install folder) and in the database as soon as PyExam connects, so PyExam opens straight to that person's tests without asking again. Running a newer setup later updates the app and keeps the person, tests and results. Remove it in **Windows Settings › Apps › PyExam › Uninstall**.
 
 | Open | What happens |
 |---|---|
-| **PyExam Admin** | Starts the test server and opens the admin portal in its own window. First sign-in: **admin / admin123**. Keep it open while tests are running. |
 | **PyExam** | Shows **your tests**: the tests assigned to you, with their dates and times. A test can be started only while it is open; the Start button turns on by itself at the opening time. The window locks only while a test is in progress. |
 
 Only one copy of each app can be open. Clicking again just brings the open window to the front. On a shared computer, the invigilator can change the person with **Not you?** (needs the invigilator password).
 
-**Lab with many PCs:** open PyExam Admin on the teacher's PC. Go to **Settings › Lab computers** and download the lab setup file (`pyexam.json`). Put it in the same folder as `PyExam-Setup.exe` on each lab PC, then run the setup. PyExam then uses the teacher's PC for its tests. If Windows asks about network access the first time, choose **Allow**.
+The admin portal is a web page on the server: `http://<server>/admin/` (first sign-in **admin / admin123**; change it in Settings). Developers can still run it as a desktop window with `python run_admin.py`.
+
+**Updating the app people download:** run `build.ps1`, commit `exam_app/bundled/PyExam-Setup.exe`, `git pull` on the server and restart it. On start the server replaces the published installer (`[installer] path`) with the bundled one whenever they differ, so nobody downloads an old build.
+
+**Lab with many PCs:** in the admin portal, go to **Settings › Lab computers** and download the lab setup file (`pyexam.json`). Put it in the same folder as `PyExam-Setup.exe` on each lab PC, then run the setup. PyExam then uses the teacher's PC for its tests. If Windows asks about network access the first time, choose **Allow**.
 For many PCs at once: `PyExam-Setup.exe --silent --name "Priya Sharma" --email priya@example.com --server http://192.168.1.10:8000`.
 
 **Questions from Excel:** on **Tests & questions**, use **Excel template** to download a sheet with examples and instructions. Fill it in, then use **New test from Excel**, or **Import from Excel** inside a test. Every row is checked before importing: blank outputs are filled from your reference solution, typed outputs are checked against it, and rows with problems are listed. Tests and results can be downloaded as Excel too.

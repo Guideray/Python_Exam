@@ -1,6 +1,6 @@
 [project]
 name = "pyexam"
-version = "2.0.0"
+version = "2.1.1"
 description = "Locked-down desktop Python testing platform with a FastAPI admin portal"
 requires-python = ">=3.10"
 dependencies = ["fastapi>=0.115", "uvicorn>=0.30", "pywebview>=5.0", "openpyxl>=3.1"]

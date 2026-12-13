@@ -150,20 +150,6 @@ class CandidateService:
                             (name, email, machine[:80], ts, ts, cid))
         return {"id": cid, "name": name, "email": email}
 
-    def identity_for_machine(self, machine: str) -> dict | None:
-        """Last registered person on this computer name (for the desktop app after reinstall)."""
-        machine = str(machine or "").strip()[:80]
-        if not machine:
-            return None
-        row = self.db.one(
-            "SELECT name, email FROM candidates WHERE machine=? COLLATE NOCASE"
-            " ORDER BY last_seen_at DESC LIMIT 1",
-            (machine,),
-        )
-        if not row or not row.get("email"):
-            return None
-        return {"name": row["name"], "email": row["email"]}
-
     def _candidate_by_email(self, email: str) -> dict:
         c = self.db.one("SELECT * FROM candidates WHERE email=? COLLATE NOCASE", (clean_email(email),))
         if not c:

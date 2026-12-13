@@ -6,26 +6,27 @@ const $ = (id) => document.getElementById(id);
 const esc = MD.esc;
 
 // ------------------------------------------------------------------ shell
+// The desktop app opens this page with the installed person in the URL fragment (#pyexam=...), so the
+// page knows who it is for at once, without waiting for the desktop bridge. The fragment never reaches
+// the server and is removed from the address straight away.
 function readDesktopBootstrap() {
   const m = /#pyexam=([^&]+)/.exec(location.hash || "");
-  if (m) {
-    try {
-      let s = m[1].replace(/-/g, "+").replace(/_/g, "/");
-      while (s.length % 4) s += "=";
-      const boot = JSON.parse(atob(s));
-      history.replaceState(null, "", location.pathname + location.search);
-      return boot;
-    } catch { /* ignore */ }
-  }
-  return window.__PYEXAM_BOOT__ || null;
+  if (!m) return null;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    let s = m[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0))));
+  } catch { return null; }
 }
 const DESKTOP_BOOT = readDesktopBootstrap();
 
 const shell = {
+  // Resolves true once the desktop bridge (window.pywebview.api) is there; false in a plain browser.
   ready: new Promise((resolve) => {
     if (window.pywebview && window.pywebview.api) return resolve(true);
     window.addEventListener("pywebviewready", () => resolve(true));
-    setTimeout(() => resolve(!!(window.pywebview && window.pywebview.api)), 1500);
+    setTimeout(() => resolve(!!(window.pywebview && window.pywebview.api)), DESKTOP_BOOT ? 8000 : 2500);
   }),
   async call(name, ...args) {
     if (!(await this.ready)) return null;
@@ -176,17 +177,26 @@ async function getMachine() {
 }
 async function getProfile() {
   if (S.profile) return S.profile;
-  const boot = DESKTOP_BOOT || window.__PYEXAM_BOOT__;
-  if (boot?.profile?.email) return boot.profile;
-  if (await shell.present) return await shell.call("profile");
+  if (DESKTOP_BOOT?.profile?.email) return DESKTOP_BOOT.profile;
+  // Wait for the desktop bridge: right after the page loads it is often not there yet, and asking too early
+  // made the app show "Your details" again even though the person was saved during installation.
+  if (await shell.ready) {
+    const p = await shell.call("profile");
+    if (p?.email) return p;
+  }
   return null;
 }
 async function saveProfile(name, email, password = "") {
-  if (await shell.ready) return (await shell.call("save_profile", name, email, password)) || { ok: false, error: "Could not save." };
-  const profile = { name: name.trim(), email: email.trim().toLowerCase() };
-  if (!profile.name || !/^\S+@\S+\.\S+$/.test(profile.email)) return { ok: false, error: "Please enter your name and a valid email." };
-  S.profile = profile; // in-memory only; the server SQLite holds the registered person and all exam data
-  return { ok: true, profile };
+  let r;
+  if (await shell.ready) {
+    r = (await shell.call("save_profile", name, email, password)) || { ok: false, error: "Could not save. Please try again." };
+  } else {
+    const profile = { name: name.trim(), email: email.trim().toLowerCase() };
+    if (!profile.name || !/^\S+@\S+\.\S+$/.test(profile.email)) return { ok: false, error: "Please enter your name and a valid email." };
+    r = { ok: true, profile }; // plain browser: in memory only; the server's database holds the person
+  }
+  if (r.ok && r.profile?.email) S.profile = r.profile;
+  return r;
 }
 
 const srvNow = () => Date.now() + (S.clockOffset || 0);
@@ -229,15 +239,7 @@ function statusPill(t) {
 
 async function showLogin() {
   const profile = await getProfile();
-  if (!profile || !profile.email) {
-    if (DESKTOP_BOOT || window.__PYEXAM_BOOT__) {
-      $("loading-text").textContent = "Please wait…";
-      showScreen("loading");
-      setTimeout(showLogin, 400);
-      return;
-    }
-    return showProfileForm();
-  }
+  if (!profile || !profile.email) return showProfileForm();
   S.profile = profile;
   try {
     const machine = await getMachine();
