@@ -75,6 +75,15 @@ LLKHF_ALTDOWN = 0x20
 VK_TAB, VK_ESCAPE, VK_SPACE, VK_F4 = 0x09, 0x1B, 0x20, 0x73
 VK_LWIN, VK_RWIN, VK_APPS, VK_SNAPSHOT = 0x5B, 0x5C, 0x5D, 0x2C
 VK_CONTROL, VK_SHIFT = 0x11, 0x10
+OWN_KEY_TAG = 0x50594558  # "PYEX": marks key presses PyExam sends itself, so its own keyboard block lets them through
+
+
+def press_keys(*vks: int) -> None:
+    """Press and release a key combination, tagged as PyExam's own (e.g. Win+Tab to close Task View)."""
+    for vk in vks:
+        user32.keybd_event(vk, 0, 0, OWN_KEY_TAG)
+    for vk in reversed(vks):
+        user32.keybd_event(vk, 0, 0x0002, OWN_KEY_TAG)  # KEYEVENTF_KEYUP
 
 
 class KeyboardBlocker:
@@ -115,6 +124,8 @@ class KeyboardBlocker:
     def _callback(self, n_code, w_param, l_param):
         if n_code == 0:
             kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            if kb.dwExtraInfo == OWN_KEY_TAG:
+                return user32.CallNextHookEx(None, n_code, w_param, l_param)
             name = self.classify(kb.vkCode, kb.flags)
             if name:
                 if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
@@ -170,6 +181,7 @@ SHELL_CLASSES = {
     "XamlExplorerHostIslandWindow": "Task View",   # Windows 11 Task View / app switcher (3-finger swipe up)
     "MultitaskingViewFrame": "Task View",          # Windows 10
     "TaskSwitcherWnd": "Task View",
+    "ForegroundStaging": "Task View",              # shown for a moment while Task View opens
     "Windows.UI.Core.CoreWindow": "Start or a Windows panel",
     "ControlCenterWindow": "Quick settings",
     "Shell_TrayWnd": "Taskbar",
@@ -210,7 +222,7 @@ class ForegroundGuard:
     SWP_FLAGS = 0x0001 | 0x0002 | 0x0040  # NOSIZE | NOMOVE | SHOWWINDOW
     GA_ROOTOWNER = 3
 
-    def __init__(self, window_title: str, should_run, on_tick=None, interval: float = 0.1, get_hwnd=None,
+    def __init__(self, window_title: str, should_run, on_tick=None, interval: float = 0.04, get_hwnd=None,
                  on_away=None):
         self.title = window_title
         self.get_hwnd = get_hwnd
@@ -221,6 +233,10 @@ class ForegroundGuard:
         self._stop = threading.Event()
         self._pid = os.getpid()
         self._away = False
+        self._toggles = 0        # Win+Tab presses sent to close the Task View that is open now
+        self._last_toggle = 0.0
+        self._tv_since = 0.0     # when the Task View now in front first appeared
+        self._reported: dict[str, float] = {}
 
     def _ours(self, hwnd, fg) -> bool:
         if not fg:
@@ -230,11 +246,6 @@ class ForegroundGuard:
         pid = wt.DWORD()
         user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
         return pid.value == self._pid
-
-    @staticmethod
-    def _press_escape():
-        user32.keybd_event(VK_ESCAPE, 0, 0, 0)
-        user32.keybd_event(VK_ESCAPE, 0, 0x0002, 0)  # KEYEVENTF_KEYUP
 
     def _bring_back(self, hwnd, fg):
         cur = kernel32.GetCurrentThreadId()
@@ -264,15 +275,35 @@ class ForegroundGuard:
         if self._ours(hwnd, fg):
             if self._away:  # back in the test: anything copied while away is thrown out
                 self._away = False
+                self._toggles = 0
                 clear_clipboard()
             return
-        what = SHELL_CLASSES.get(window_class(fg), "Another window")
-        if what in ("Task View", "Start or a Windows panel", "Quick settings"):
-            self._press_escape()  # close the overlay itself, not just cover it
+        cls = window_class(fg)
+        what = SHELL_CLASSES.get(cls, "Another window")
+        now = time.monotonic()
+        if cls == "ForegroundStaging" or what != "Task View":
+            self._tv_since = 0.0
+        elif not self._tv_since:
+            self._tv_since = now
+        if what == "Task View":
+            # Task View keeps the focus and ignores Escape while it animates open; Win+Tab toggles it shut.
+            # Measured on Windows 11: usually gone ~0.05 s after it appears, at worst ~0.8 s. At most two are
+            # sent, only while Task View itself is in front (more can reopen it); after that Escape until it closes.
+            if self._tv_since and self._toggles < 2 and now - self._last_toggle > 0.3:
+                press_keys(VK_LWIN, VK_TAB)
+                self._toggles += 1
+                self._last_toggle = now
+            elif now - self._last_toggle > 0.15:
+                press_keys(VK_ESCAPE)
+        elif what in ("Start or a Windows panel", "Quick settings"):
+            press_keys(VK_ESCAPE)  # close the menu itself, not just cover it
         self._bring_back(hwnd, fg)
         clear_clipboard()
         if not self._away:
             self._away = True
+            if now - self._reported.get(what, 0) < 3.0:  # one swipe shows two windows: report it once
+                return
+            self._reported[what] = now
             if self.on_away:
                 try:
                     self.on_away(what)
