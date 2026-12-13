@@ -61,7 +61,7 @@ DEFAULT_INSTRUCTIONS = [
     "Every answer is checked against all tests, including hidden ones. In the PyExam app this happens when you finish; on the web, when you submit.",
     "Multiple-choice answers are saved as soon as you pick them.",
     "Your work is saved automatically. When time runs out the test is submitted for you.",
-    "Leaving the window, blocked shortcuts and pasting from outside are recorded.",
+    "Leaving the test window, or trying to (Task View, touchpad swipes, the Windows key, Alt+Tab), counts as a warning. Pasting from outside is blocked.",
 ]
 
 

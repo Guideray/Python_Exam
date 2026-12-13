@@ -107,10 +107,28 @@ function showScreen(name) {
   if (name !== "exam" && prev === "exam") shell.call("unlock");
   if (name === "result") shell.call("unlock");
 }
-let toastTimer;
+const initials = (name) => String(name || "").trim().split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "?";
+// Notices and warnings, stacked at the bottom right. The same message is not shown twice at once.
 function toast(msg, kind = "") {
-  const t = $("toast"); t.textContent = msg; t.className = "toast " + kind; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 3500);
+  const box = $("toasts");
+  const text = String(msg ?? "");
+  const same = [...box.children].find((el) => el.dataset.msg === text && !el.classList.contains("leaving"));
+  if (same) same.remove();
+  const el = document.createElement("div");
+  el.className = "toast " + kind;
+  el.dataset.msg = text;
+  el.setAttribute("role", kind === "bad" ? "alert" : "status");
+  el.innerHTML = ICON(kind === "bad" ? "alert" : kind === "good" ? "check-circle" : "shield") +
+    `<span class="toast-msg">${esc(text)}</span><button type="button" class="toast-x" aria-label="Close">×</button>`;
+  const close = () => {
+    if (el.classList.contains("leaving")) return;
+    el.classList.add("leaving");
+    setTimeout(() => el.remove(), 200);
+  };
+  el.querySelector(".toast-x").onclick = close;
+  box.appendChild(el);
+  while (box.children.length > 4) box.firstElementChild.remove();
+  setTimeout(close, kind === "bad" ? 6000 : 3800);
 }
 
 // ------------------------------------------------------------------ monaco
@@ -316,7 +334,7 @@ function renderMe() {
   const p = S.profile;
   $("me-name").textContent = p.name;
   $("me-email").textContent = p.email;
-  $("me-initials").textContent = p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  $("me-initials").textContent = initials(p.name);
 }
 
 function renderLive() {
@@ -331,7 +349,7 @@ function renderLive() {
 
 function startLabel(t) {
   const st = liveState(t);
-  if (st === "open" && t.retake) return `Start retake · attempt ${t.attempts.length + 1}${ICON("arrow-right")}`;
+  if (st === "open" && t.retake) return `Retake test${ICON("arrow-right")}`;
   if (st === "open") return `Start test${ICON("arrow-right")}`;
   if (st === "in_progress") return `Continue test${ICON("arrow-right")}`;
   if (st === "upcoming") {
@@ -518,8 +536,15 @@ async function renderExam(st) {
   S.questions = st.questions;
   S.answers = st.answers;
   $("exam-title").textContent = st.exam.title;
-  $("student-label").textContent = `${st.candidate.name} · ${st.candidate.id}`;
+  $("exam-title").title = st.exam.title;
+  S.maxViolations = st.exam.max_violations || 0;
+  const who = st.candidate || {};
+  $("who-avatar").textContent = initials(who.name || "");
+  $("who-name").textContent = who.name || "";
+  $("who-email").textContent = who.id || "";
+  $("who").title = [who.name, who.id].filter(Boolean).join(" · ");
   setDeadline(st.remaining_seconds);
+  if (S.violationToken !== token) { S.violationToken = token; S.violationCount = undefined; }  // a new attempt
   setViolations(st.violations);
   showScreen("exam");
   shell.call("bind_session", token);
@@ -811,6 +836,17 @@ setInterval(async () => {
 }, 10000);
 
 function setViolations(n) {
+  // a new warning: say so at the bottom right, with how many are left before the test ends
+  if (S.violationCount !== undefined && n > S.violationCount && onExam()) {
+    const left = S.maxViolations ? S.maxViolations - n : 0;
+    toast(`Warning ${n}${S.maxViolations ? ` of ${S.maxViolations}` : ""}: ${S.warnWhat || "you left the test window"}. ` +
+      (S.maxViolations ? (left > 0 ? `${left} more and the test ends.` : "The test ends now.") : "You can leave only by finishing the test."), "bad");
+  } else if (S.warnWhat && onExam() && Date.now() - (S.lastBlockedToast || 0) > 4000) {
+    toast(`${S.warnWhat}. You can leave only by finishing the test.`, "bad");  // a second try within 5 s
+    S.lastBlockedToast = Date.now();
+  }
+  S.warnWhat = "";
+  S.violationCount = n;
   const el = $("violations");
   $("violations-text").textContent = `${n} warning${n === 1 ? "" : "s"}`;
   el.className = "pill violations" + (n ? " bad" : "");
@@ -934,11 +970,12 @@ function logEvent(type, detail = "") {
   if (!token || !onExam()) return Promise.resolve(null);
   return api("event", { type, detail }).then(afterViolation).catch(() => null);
 }
-window.reportBlocked = (name) => {  // called by the desktop shell: a blocked key, or a gesture/window it undid at once (recorded, not a warning)
+// Called by the desktop shell when it stopped an attempt to leave the test (Task View, a touchpad swipe, Start,
+// the Win key, Alt+Tab ...). It counts as a warning (at most one per 5 s, shared with leaving the window).
+window.reportBlocked = (name) => {
   if (!onExam()) return;
-  const now = Date.now();
-  if (now - (S.lastBlockedToast || 0) > 4000) { toast(`${name} is not allowed during the test. You can leave only by finishing the test.`, "bad"); S.lastBlockedToast = now; }
-  logEvent("blocked_shortcut", name);
+  S.warnWhat = `${name} is not allowed during the test`;
+  logEvent("escape_attempt", name);
 };
 
 window.addEventListener("keydown", (e) => {

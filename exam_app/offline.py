@@ -25,10 +25,7 @@ from pathlib import Path
 
 from . import runner
 
-CLIENT_EVENTS = {"focus_lost", "focus_regained", "external_paste_blocked", "paste", "blocked_shortcut",
-                 "reload_blocked", "client_error", "question_opened"}
-VIOLATION_TYPES = ("focus_lost",)
-FOCUS_DEBOUNCE_SECONDS = 5
+from .service import CLIENT_EVENTS, FOCUS_DEBOUNCE_SECONDS, VIOLATION_TYPES  # the same rules as the server
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS attempts (
@@ -330,9 +327,13 @@ class OfflineStore:
         token = a["token"]
         if a["status"] != "in_progress":
             return {"violations": 0}
-        if type_ == "focus_lost":
+        if type_ in VIOLATION_TYPES:  # one warning at most per 5 s; a second try is recorded, not counted
             since = _iso(_now() - timedelta(seconds=FOCUS_DEBOUNCE_SECONDS))
-            if self._one("SELECT 1 FROM events WHERE token=? AND type='focus_lost' AND at > ?", (token, since)):
+            if self._one(f"SELECT 1 FROM events WHERE token=? AND type IN ({','.join('?' * len(VIOLATION_TYPES))})"
+                         " AND at > ?", (token, *VIOLATION_TYPES, since)):
+                if type_ == "escape_attempt":
+                    self._exec("INSERT INTO events (token, type, detail, at) VALUES (?,?,?,?)",
+                               (token, "blocked_shortcut", detail[:500], _iso()))
                 return {"violations": self._violations(token)}
         self._exec("INSERT INTO events (token, type, detail, at) VALUES (?,?,?,?)", (token, type_, detail[:500], _iso()))
         n = self._violations(token)

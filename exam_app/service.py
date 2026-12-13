@@ -13,11 +13,13 @@ from . import runner
 from .db import Database, now_iso, parse_iso
 from .exams import ExamStore, clean_email, valid_email
 
-# Only really leaving the test counts as a warning. Blocked keys and blocked pastes changed nothing
-# (they were stopped), so they are recorded for the admin but never count against the candidate.
-VIOLATION_TYPES = ("focus_lost",)
-FOCUS_DEBOUNCE_SECONDS = 5  # one warning at most per 5 seconds, however the window flickers
-CLIENT_EVENTS = {"focus_lost", "focus_regained", "external_paste_blocked", "paste", "blocked_shortcut",
+# Warnings: leaving the test window, and trying to leave it (Task View, touchpad swipes, Win key, Alt+Tab ...;
+# the desktop app stops these and reports them as escape_attempt). One warning at most per 5 seconds for both
+# together, so a single swipe never counts twice; a second try inside that time is still recorded (not counted).
+# Keys that only work inside the page (F5, Ctrl+P ...) and blocked pastes are recorded but never counted.
+VIOLATION_TYPES = ("focus_lost", "escape_attempt")
+FOCUS_DEBOUNCE_SECONDS = 5
+CLIENT_EVENTS = {"focus_lost", "escape_attempt", "focus_regained", "external_paste_blocked", "paste", "blocked_shortcut",
                  "reload_blocked", "client_error", "question_opened"}
 ID_RE = re.compile(r"^[A-Za-z0-9._/@-]{1,40}$")
 # An offline attempt is uploaded at the end. The server waits this long after the deadline before it closes the
@@ -592,11 +594,15 @@ class CandidateService:
         s = self.session(token)
         if s["status"] != "in_progress":
             return {"violations": 0}
-        if type_ == "focus_lost":
+        if type_ in VIOLATION_TYPES:
             recent = self.db.scalar(
-                "SELECT COUNT(*) FROM events WHERE session_id=? AND type='focus_lost' AND created_at > ?",
-                (s["id"], (datetime.now(timezone.utc) - timedelta(seconds=FOCUS_DEBOUNCE_SECONDS)).isoformat()))
+                f"SELECT COUNT(*) FROM events WHERE session_id=? AND type IN ({','.join('?' * len(VIOLATION_TYPES))})"
+                " AND created_at > ?",
+                (s["id"], *VIOLATION_TYPES,
+                 (datetime.now(timezone.utc) - timedelta(seconds=FOCUS_DEBOUNCE_SECONDS)).isoformat()))
             if recent:
+                if type_ == "escape_attempt":  # still recorded for the admin, not counted again
+                    self.db.log_event(s["id"], "blocked_shortcut", str(detail)[:500])
                 return {"violations": self._violations(s["id"])}
         self.db.log_event(s["id"], type_, str(detail)[:500])
         n = self._violations(s["id"])

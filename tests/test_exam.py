@@ -370,6 +370,15 @@ def test_task_manager_lock_is_always_put_back(monkeypatch):
     base = r"Software\PyExamTest\Lock"
     monkeypatch.setattr(SystemLock, "POLICY_KEY", base + r"\Policy")
     monkeypatch.setattr(SystemLock, "STATE_KEY", base + r"\State")
+    monkeypatch.setattr(SystemLock, "TOUCHPAD_KEY", base + r"\Touchpad")
+    monkeypatch.setattr(SystemLock, "_apply", staticmethod(lambda: None))
+
+    def pad(name):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SystemLock.TOUCHPAD_KEY) as k:
+                return winreg.QueryValueEx(k, name)[0]
+        except FileNotFoundError:
+            return None
 
     def value():
         try:
@@ -379,16 +388,20 @@ def test_task_manager_lock_is_always_put_back(monkeypatch):
             return None
     try:
         assert value() is None
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SystemLock.TOUCHPAD_KEY) as k:
+            winreg.SetValueEx(k, "EnableEdgy", 0, winreg.REG_DWORD, 1)
         assert SystemLock.enable() and value() == 1
+        assert pad("ThreeFingerSlideEnabled") == 0 and pad("FourFingerSlideEnabled") == 0 and pad("EnableEdgy") == 0
         SystemLock.enable()                      # locking twice keeps the original "not set"
         SystemLock.restore_leftovers()           # e.g. next start after a crash
         assert value() is None
+        assert pad("ThreeFingerSlideEnabled") is None and pad("EnableEdgy") == 1  # gestures back as they were
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SystemLock.POLICY_KEY) as k:
             winreg.SetValueEx(k, "DisableTaskMgr", 0, winreg.REG_DWORD, 0)
         SystemLock.enable(); SystemLock.disable()
         assert value() == 0                      # an existing setting is put back as it was
     finally:
-        for sub in (r"\Policy", r"\State", ""):
+        for sub in (r"\Policy", r"\State", r"\Touchpad", ""):
             try:
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, base + sub)
             except OSError:
@@ -565,3 +578,35 @@ def test_offline_attempt_closed_by_server_still_takes_late_upload(client, tmp_pa
     assert store.upload(st["token"])
     assert db.one("SELECT score FROM sessions WHERE id=?", (sid,))["score"] == mcq["points"]
     assert OFFLINE_GRACE_SECONDS >= 600
+
+
+def test_trying_to_leave_counts_as_one_warning(client, tmp_path):
+    c = client
+    c.post("/api/register", json={"name": "Esc Ape", "email": "esc@example.com"})
+    st = c.post("/api/start", json={"exam_id": 1, "email": "esc@example.com"}).json()
+    h = {"X-Session-Token": st["token"]}
+    db = c.app.state.db
+    sid = db.scalar("SELECT id FROM sessions WHERE token=?", (st["token"],))
+    r = c.post("/api/event", json={"type": "escape_attempt", "detail": "Task View"}, headers=h).json()
+    assert r["violations"] == 1                                   # counted and shown in the top bar
+    # the same swipe also takes the window away for a moment, and is tried again: still one warning
+    assert c.post("/api/event", json={"type": "focus_lost", "detail": "x"}, headers=h).json()["violations"] == 1
+    assert c.post("/api/event", json={"type": "escape_attempt", "detail": "Task View"}, headers=h).json()["violations"] == 1
+    assert db.scalar("SELECT COUNT(*) FROM events WHERE session_id=? AND type='blocked_shortcut'", (sid,)) == 1  # kept for the admin
+    # in-page keys are recorded, never counted
+    c.post("/api/event", json={"type": "blocked_shortcut", "detail": "F5"}, headers=h)
+    admin_login(c)
+    d = c.get(f"/admin/api/sessions/{sid}").json()
+    assert d["warnings"] == 1 and [e["type"] for e in d["events"]].count("escape_attempt") == 1
+
+    # the offline store on the PC follows the same rule
+    from exam_app.offline import OfflineStore
+    store = OfflineStore(tmp_path / "esc.db", lambda *a: {})
+    c.post("/api/register", json={"name": "Off Esc", "email": "offesc@example.com"})
+    st2 = c.post("/api/start", json={"exam_id": 1, "email": "offesc@example.com", "offline": True}).json()
+    store.begin("http://server", st2)
+    t = st2["token"]
+    assert store.call(t, "event", {"type": "escape_attempt", "detail": "Alt+Tab"})["violations"] == 1
+    assert store.call(t, "event", {"type": "focus_lost", "detail": "x"})["violations"] == 1
+    assert store.call(t, "event", {"type": "escape_attempt", "detail": "Alt+Tab"})["violations"] == 1
+    assert [e["type"] for e in store.bundle(t)["events"]] == ["escape_attempt", "blocked_shortcut"]

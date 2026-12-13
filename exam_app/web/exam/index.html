@@ -50,8 +50,11 @@
           <div class="me-text"><b id="me-name"></b><span id="me-email"></span></div>
           <button class="linkbtn" id="btn-not-me" type="button">Not you?</button>
         </div>
-        <div class="mt-head"><h2>Your tests</h2><span class="mt-clock" id="mt-clock"></span>
-          <button type="button" class="iconbtn" id="btn-refresh" title="Refresh: check for new tests and results"><i data-icon="refresh"></i></button></div>
+        <div class="mt-head"><h2>Your tests</h2>
+          <div class="mt-tools">
+            <span class="mt-now"><i data-icon="clock"></i><span class="mt-clock" id="mt-clock"></span></span>
+            <button type="button" class="mt-refresh" id="btn-refresh" title="Refresh: check for new tests and results" aria-label="Refresh tests"><i data-icon="refresh"></i></button>
+          </div></div>
         <div class="mt-list" id="mt-list" tabindex="-1"></div>
         <form class="mt-start" id="login-form" autocomplete="off">
           <label id="code-wrap" hidden>Access code<input id="in-code" maxlength="50" spellcheck="false" placeholder="Given by the invigilator"></label>
@@ -72,18 +75,22 @@
       <img class="logo" src="/shared/pyexam-icon.png" alt="">
       <span class="exam-title" id="exam-title"></span>
     </div>
-    <div class="tb-mid">
-      <nav class="qnav" id="qnav" aria-label="Questions"></nav>
-      <span class="qprogress" id="qprogress"></span>
-    </div>
     <div class="tb-right">
-      <span class="student"><i data-icon="user"></i><span id="student-label"></span></span>
       <span class="pill save-state good" id="save-state"><i data-icon="cloud-check"></i><span>Saved</span></span>
-      <span class="pill violations" id="violations" title="Leaving the window, blocked shortcuts and outside pastes are counted as warnings"><i data-icon="alert"></i><span id="violations-text">0 warnings</span></span>
+      <span class="pill violations" id="violations" title="Leaving the test window, or trying to (Task View, touchpad swipes, Windows key, Alt+Tab), counts as a warning"><i data-icon="alert"></i><span id="violations-text">0 warnings</span></span>
       <span class="timer" id="timer-box" title="Time left"><i data-icon="clock"></i><span id="timer">--:--</span></span>
       <button class="btn danger" id="btn-finish"><i data-icon="flag"></i>Finish test</button>
+      <div class="who" id="who" title="">
+        <span class="who-avatar" id="who-avatar"></span>
+        <span class="who-text"><b id="who-name"></b><small id="who-email"></small></span>
+      </div>
     </div>
   </header>
+  <div class="qbar">
+    <span class="qbar-label">Questions</span>
+    <nav class="qnav" id="qnav" aria-label="Questions"></nav>
+    <span class="qprogress" id="qprogress"></span>
+  </div>
 
   <main class="workspace" id="workspace">
     <aside class="question-pane" id="question-pane">
@@ -190,7 +197,7 @@
   </form>
 </div>
 
-<div class="toast" id="toast" hidden></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <div class="offline" id="offline" hidden><i data-icon="wifi-off"></i>Connection lost. Reconnecting… your work is safe on this screen.</div>
 

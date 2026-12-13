@@ -285,7 +285,7 @@ const DEFAULT_INSTRUCTIONS = [
   "Every answer is checked against all tests, including hidden ones. In the PyExam app this happens when you finish; on the web, when you submit.",
   "Multiple-choice answers are saved as soon as you pick them.",
   "Your work is saved automatically. When time runs out the test is submitted for you.",
-  "Leaving the window, blocked shortcuts and pasting from outside are recorded.",
+  "Leaving the test window, or trying to (Task View, touchpad swipes, the Windows key, Alt+Tab), counts as a warning. Pasting from outside is blocked.",
 ];
 
 // ------------------------------------------------------- Excel import
@@ -755,7 +755,12 @@ async function pageAttempt(sid) {
   const d = await GET(`/sessions/${sid}`);
   const s = d.session;
   const live = s.status === "in_progress";
-  const warnTypes = new Set(["focus_lost"]);
+  const warnTypes = new Set(["focus_lost", "escape_attempt"]);
+  const warnings = d.events.filter((e) => warnTypes.has(e.type));
+  const WARN_LABEL = { focus_lost: "Left the test window", escape_attempt: "Tried to leave the test" };
+  const kinds = {};
+  for (const w of warnings) kinds[WARN_LABEL[w.type]] = (kinds[WARN_LABEL[w.type]] || 0) + 1;
+  const attempts = d.events.filter((e) => e.type === "blocked_shortcut").length;
   const L = "ABCDEFGH";
   page().innerHTML = `
     <div class="crumbs"><a href="#/results">Results</a> › <a href="#/exams/${s.exam_id}/results">${esc(s.exam_title)}</a> › ${esc(s.name)}</div>
@@ -765,9 +770,17 @@ async function pageAttempt(sid) {
       ${!s.archived ? '<button class="btn danger" id="a-reset">Allow retake</button>' : ""}</div>
     <div class="grid4" style="margin-bottom:18px">
       <div class="stat"><b>${s.score === null ? "–" : num(s.score)}</b><span>Score of ${num(s.max_score)}</span></div>
-      <div class="stat"><b style="${d.warnings ? "color:var(--red)" : ""}">${d.warnings}</b><span>Warnings</span></div>
+      <div class="stat"><b style="${d.warnings ? "color:var(--red)" : ""}">${d.warnings}</b><span>Warnings${
+        Object.keys(kinds).length ? " · " + Object.entries(kinds).map(([k, n]) => `${esc(k.toLowerCase())} ${n}`).join(" · ") : ""}</span></div>
       <div class="stat"><b>${d.runs.length}</b><span>Runs &amp; submissions</span></div>
       <div class="stat"><b style="font-size:15px;line-height:1.9">${fmtTime(s.started_at)}<br>${s.ended_at ? fmtTime(s.ended_at) : (live ? fmtLeft(s.remaining_seconds) + " left" : "")}</b><span>Started / ended · ${esc(s.machine || "")} ${esc(s.ip || "")}</span></div>
+    </div>
+    <div class="card flush"><div class="card-head"><h2>Warnings</h2>
+      <span class="muted small">Counted at most once per 5 seconds.${attempts ? ` ${attempts} more blocked key or gesture attempt${attempts === 1 ? "" : "s"} recorded in the activity log.` : ""}</span></div>
+      ${warnings.length ? `<table class="tbl"><tr><th style="width:44px">#</th><th>Time</th><th>Warning</th><th>What happened</th></tr>
+        ${warnings.map((w, i) => `<tr><td><span class="pill bad">${i + 1}</span></td><td class="nowrap small">${fmtTime(w.created_at)}</td>
+          <td><b>${esc(WARN_LABEL[w.type])}</b></td><td class="muted">${esc(w.detail || "")}</td></tr>`).join("")}</table>`
+        : '<div class="empty">No warnings.</div>'}
     </div>
     <div class="card flush"><div class="card-head"><h2>Answers</h2><span class="muted small">Click a question to see the code or the chosen options.</span></div>
       ${d.questions.map((q, i) => `<details class="qa"><summary>
