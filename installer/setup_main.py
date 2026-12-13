@@ -178,19 +178,25 @@ def run_window(layout: Layout, server_url: str) -> None:
             make_button("Close", close)
             make_button("Try again", start, primary=True)
             return
+        if state.get("finished"):
+            return
+        state["finished"] = True
         state["done"] = True
         who = profile or known
         title.config(text="PyExam is ready")
         info.config(text=(f"Installed for {who['name']} ({who['email']}).\n" if who else "")
                     + "Open it any time from the PyExam icon on your desktop or in the Start menu.\n"
                     "To remove it later: Windows Settings > Apps > PyExam > Uninstall.")
-        if open_after.get():
+        if open_after.get() and not state.get("launched"):
+            state["launched"] = True
             launch(layout)
             root.after(1200, root.destroy)
         else:
             make_button("Close", close, primary=True)
 
     def start():
+        if state["busy"] or state["done"] or state.get("finished"):
+            return
         error.config(text="")
         profile = None
         if not known:
@@ -215,7 +221,6 @@ def run_window(layout: Layout, server_url: str) -> None:
             try:
                 install(payload(), __version__, layout, server_url, profile=profile,
                         progress=lambda f: root.after(0, bar.config, {"value": f * 100}))
-                register_online(server_url, profile or known)
                 root.after(0, finish, None, profile)
             except PermissionError:
                 root.after(0, finish, "PyExam is still open. Close it, then try again.")
@@ -226,7 +231,7 @@ def run_window(layout: Layout, server_url: str) -> None:
 
     make_button("Cancel", close)
     main_btn = make_button("Update" if old else "Install", start, primary=True)
-    root.bind("<Return>", lambda e: start() if not (state["busy"] or state["done"]) else None)
+    root.bind("<Return>", lambda e: start() if not (state["busy"] or state["done"] or state.get("finished")) else None)
     root.bind("<Escape>", lambda e: close())
     root.protocol("WM_DELETE_WINDOW", close)
 
