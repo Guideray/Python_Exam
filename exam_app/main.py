@@ -31,19 +31,38 @@ def server_alive(url: str) -> bool:
         return False
 
 
-def resolve_server_url(configured: str) -> tuple[str | None, str]:
-    """Return (base_url, error_reason). Tries configured URL; http fallback if https TLS is broken."""
+def server_url_candidates(configured: str) -> list[str]:
+    """URLs to try in order (wrong IP / https certs are common on lab installs)."""
+    from .client_defaults import bundled_server_url
+
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def add(raw: str) -> None:
+        u = (raw or "").strip().rstrip("/")
+        if not u or u in seen:
+            return
+        if not u.startswith(("http://", "https://")):
+            u = "http://" + u
+        seen.add(u)
+        out.append(u)
+
+    add(configured)
+    baked = bundled_server_url()
+    add(baked)
     base = (configured or "").strip().rstrip("/")
-    if not base:
-        return None, ""
-    if server_alive(base):
-        return base, ""
-    reason = "This computer cannot reach the test server."
     if base.startswith("https://"):
-        http_try = "http://" + base[len("https://") :]
-        if http_try != base and server_alive(http_try):
-            return http_try, ""
-        reason += " (Secure connection failed — use http:// or fix the server certificate.)"
+        add("http://" + base[len("https://") :])
+    return out
+
+
+def resolve_server_url(configured: str) -> tuple[str | None, str]:
+    reason = "This computer cannot reach the test server. Check internet or ask the invigilator."
+    for url in server_url_candidates(configured):
+        if server_alive(url):
+            return url, ""
+    if (configured or "").strip().startswith("https://"):
+        reason += " (Secure connection failed — fix the server certificate or use http://.)"
     return None, reason
 
 
@@ -226,25 +245,27 @@ class Shell:
         return {"ok": True}
 
     def profile(self):
-        """Identity from memory or the central server (not read from disk after registration)."""
+        """Install-time profile from pyexam.json, else last person registered on this PC on the server."""
+        import os
         import urllib.parse
 
         p = self._cfg.get("profile") or {}
         if p.get("email"):
             return {"name": p.get("name", ""), "email": p.get("email", "")}
-        if not self._server:
-            return None
-        try:
-            q = urllib.parse.urlencode({"machine": platform.node()})
-            body = _http(self._server + "/api/client-identity?" + q, timeout=4)
-            if body.get("email"):
-                self._cfg["profile"] = {"name": body.get("name", ""), "email": body["email"]}
-                return dict(self._cfg["profile"])
-        except Exception:
-            pass
-        # Legacy pyexam.json may still carry profile until the user signs in once.
-        leg = self._cfg.get("_legacy_profile") or {}
-        return {"name": leg.get("name", ""), "email": leg.get("email", "")} if leg.get("email") else None
+        if self._server:
+            for machine in (platform.node(), os.environ.get("COMPUTERNAME", "")):
+                machine = str(machine or "").strip()
+                if not machine:
+                    continue
+                try:
+                    q = urllib.parse.urlencode({"machine": machine})
+                    body = _http(self._server + "/api/client-identity?" + q, timeout=4)
+                    if body.get("email"):
+                        self._cfg["profile"] = {"name": body.get("name", ""), "email": body["email"]}
+                        return dict(self._cfg["profile"])
+                except Exception:
+                    continue
+        return None
 
     def save_profile(self, name, email, password=""):
         """Register on the server; nothing is stored in a local database or pyexam.json."""
@@ -334,8 +355,10 @@ class Shell:
             time.sleep(0.15)
         return None
 
-    def _schedule_connect(self) -> None:
-        if self._run_on_ui:
+    def _schedule_connect(self, *, on_gui: bool = False) -> None:
+        if on_gui:
+            self._connect()
+        else:
             threading.Thread(target=self._connect, name="pyexam-connect", daemon=True).start()
 
     def _cancel_nav_timer(self) -> None:
@@ -437,9 +460,6 @@ def main(argv=None) -> None:
     from .client_defaults import bundled_server_url
 
     cfg = load_shell_config()
-    if cfg.get("profile"):
-        cfg["_legacy_profile"] = dict(cfg["profile"])
-        cfg.pop("profile", None)
     baked = bundled_server_url()
     configured = (a.server or cfg.get("server_url") or baked or "").strip().rstrip("/")
     if configured:
@@ -471,19 +491,23 @@ def main(argv=None) -> None:
     def on_window_thread(fn):
         """Run a window change on the window's own thread, queued (never waits). Changing the window from
         any other thread can deadlock the app, which is what froze it when a test started."""
-        form = getattr(window, "native", None)
-        if form is None:
-            return
+
         def safe():
             try:
                 fn()
             except Exception:  # an error here must never take the app down
                 pass
+
+        form = getattr(window, "native", None)
+        if form is None:
+            # Edge WebView2 backend — no WinForms handle; run here (pywebview serializes navigation).
+            safe()
+            return
         try:
             from System import Action  # pythonnet, available with the WinForms backend
             form.BeginInvoke(Action(safe))
         except Exception:
-            pass
+            safe()
 
     shell._run_on_ui = on_window_thread
 
@@ -552,7 +576,7 @@ def main(argv=None) -> None:
     def on_started():
         if kiosk:
             guard.start()  # idle until the test starts
-        shell._schedule_connect()
+        shell._schedule_connect(on_gui=True)
 
     webview.start(on_started, private_mode=True, debug=False, gui="edgechromium" if sys.platform == "win32" else None)
     # The window is gone: end at once (and take the background server with us) so that opening the

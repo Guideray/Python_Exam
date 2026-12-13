@@ -1,4 +1,4 @@
-# Builds dist\PyExam-Setup.exe - the one file to send. Double-click it on any Windows PC to install PyExam.
+﻿# Builds dist\PyExam-Setup.exe - the one file to send. Double-click it on any Windows PC to install PyExam.
 #   (no Python, no admin rights needed; installs for the current user)
 # Usage:  powershell -ExecutionPolicy Bypass -File build.ps1
 $ErrorActionPreference = "Stop"
@@ -9,7 +9,7 @@ $py = ".venv\Scripts\python.exe"
 & $py -m exam_app.client_defaults write-from-ini config.server.ini
 if ($LASTEXITCODE -ne 0) { throw "client_defaults failed" }
 
-# 1. the app itself (PyExam.exe + PyExam Admin.exe) into build\app
+# 1. candidate app only (PyExam.exe) into build\app — admin is the web portal on the server
 Remove-Item -Recurse -Force build -ErrorAction SilentlyContinue
 & $py -m PyInstaller --noconfirm --clean --distpath build\app --workpath build\work PyExam.spec
 if ($LASTEXITCODE -ne 0) { throw "App build failed" }

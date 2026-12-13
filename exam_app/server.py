@@ -134,7 +134,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     def _installer_download_url(request: Request) -> str | None:
         if not _installer_file():
             return None
-        return str(request.base_url).rstrip("/") + "/api/download/pyexam-setup.exe"
+        return client_server_url_from_request(request) + "/api/download/pyexam-setup.exe"
 
     def _serve_installer():
         path = _installer_file() or ensure_installer_available()
@@ -157,7 +157,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         path = _installer_file() or ensure_installer_available()
         url = _installer_download_url(request) if path else None
         if path and not url:
-            url = str(request.base_url).rstrip("/") + "/api/download/pyexam-setup.exe"
+            url = client_server_url_from_request(request) + "/api/download/pyexam-setup.exe"
         return {
             "available": bool(url),
             "url": url,
@@ -181,9 +181,8 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                 "<code>config.server.ini</code> and copy <b>PyExam-Setup.exe</b> there.</p></body></html>",
                 status_code=404,
             )
-        base = str(request.base_url).rstrip("/")
-        srv = client_server_url_from_request(request)
-        return HTMLResponse(_download_page_html(url, f"{base}/api/download/pyexam.json", srv))
+        pub = client_server_url_from_request(request)
+        return HTMLResponse(_download_page_html(url, f"{pub}/api/download/pyexam.json", pub))
 
     @app.get("/api/exams")
     def exams_available():

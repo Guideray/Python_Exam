@@ -19,7 +19,9 @@ from pathlib import Path
 
 APP_NAME = "PyExam"
 PUBLISHER = "PyExam"
-APP_EXES = ("PyExam.exe", "PyExam Admin.exe")
+CANDIDATE_EXE = "PyExam.exe"
+ADMIN_EXE = "PyExam Admin.exe"
+APP_EXES = (CANDIDATE_EXE, ADMIN_EXE)
 KEEP = ("pyexam.json",)  # server URL only; no local exam database on candidate PCs
 MUTEXES = ("PyExamSecureTest", "PyExamAdminWindow")  # see single.py
 NO_WINDOW = 0x08000000
@@ -128,19 +130,41 @@ def install(payload_zip: Path, version: str, layout: Layout, server_url: str = "
         total = sum(m.file_size for m in members) or 1
         done = 0
         for m in members:
+            base = m.filename.replace("\\", "/").split("/")[-1]
+            if base == ADMIN_EXE:
+                continue
             z.extract(m, d)
             done += m.file_size
             if progress:
                 progress(done / total)
 
+    admin_path = d / ADMIN_EXE
+    if admin_path.is_file():
+        admin_path.unlink()
+
     local_data = d / "data"
     if local_data.is_dir():
         shutil.rmtree(local_data, ignore_errors=True)
 
-    if server_url:
+    if server_url or profile:
         cfg_path = d / "pyexam.json"
-        url = server_url.strip().rstrip("/")
-        cfg_path.write_text(json.dumps({"server_url": url}, indent=2) + "\n", encoding="utf-8")
+        data: dict = {}
+        if cfg_path.is_file():
+            try:
+                raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    data = raw
+            except (OSError, ValueError):
+                data = {}
+        if server_url:
+            data["server_url"] = server_url.strip().rstrip("/")
+        if profile:
+            data["profile"] = {"name": profile["name"], "email": profile["email"]}
+        data.pop("exit_password_hash", None)
+        data.pop("exit_password_salt", None)
+        cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        if server_url and profile:
+            register_online(server_url, profile)
 
     make_shortcuts(layout)
     register(layout, version)
@@ -150,10 +174,8 @@ def install(payload_zip: Path, version: str, layout: Layout, server_url: str = "
 def make_shortcuts(layout: Layout) -> None:
     d = layout.install_dir
     links = [
-        (layout.desktop / "PyExam.lnk", d / "PyExam.exe", "Take a Python test"),
-        (layout.desktop / "PyExam Admin.lnk", d / "PyExam Admin.exe", "Create tests and see results"),
-        (layout.start_menu / "PyExam.lnk", d / "PyExam.exe", "Take a Python test"),
-        (layout.start_menu / "PyExam Admin.lnk", d / "PyExam Admin.exe", "Create tests and see results"),
+        (layout.desktop / "PyExam.lnk", d / CANDIDATE_EXE, "Take a Python test"),
+        (layout.start_menu / "PyExam.lnk", d / CANDIDATE_EXE, "Take a Python test"),
     ]
     for lnk, _, _ in links:
         lnk.parent.mkdir(parents=True, exist_ok=True)

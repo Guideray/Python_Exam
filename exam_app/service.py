@@ -156,7 +156,8 @@ class CandidateService:
         if not machine:
             return None
         row = self.db.one(
-            "SELECT name, email FROM candidates WHERE machine=? ORDER BY last_seen_at DESC LIMIT 1",
+            "SELECT name, email FROM candidates WHERE machine=? COLLATE NOCASE"
+            " ORDER BY last_seen_at DESC LIMIT 1",
             (machine,),
         )
         if not row or not row.get("email"):

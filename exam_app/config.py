@@ -116,11 +116,16 @@ def _load_ini() -> ConfigParser:
 
 
 def client_server_url_from_request(request) -> str:
-    """URL lab PCs and pyexam.json should use (public domain when configured)."""
+    """Public URL for downloads and lab setup — never localhost when a proxy or [client] public_url is set."""
     if PUBLIC_CLIENT_URL:
         return PUBLIC_CLIENT_URL.rstrip("/")
-    base = str(request.base_url).rstrip("/")
+    fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
     proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    host = (request.url.hostname or "").lower()
+    if fwd_host and host in ("127.0.0.1", "localhost", "::1"):
+        scheme = proto or request.url.scheme or "http"
+        return f"{scheme}://{fwd_host}".rstrip("/")
+    base = str(request.base_url).rstrip("/")
     if proto == "https" and base.startswith("http://"):
         base = "https://" + base[len("http://") :]
     return base
@@ -253,15 +258,30 @@ def load_shell_config() -> dict:
 
 
 def save_shell_config(cfg: dict) -> None:
-    """Write only the server address to disk (optional when the URL is baked into the installer)."""
-    url = (cfg.get("server_url") or "").strip().rstrip("/")
-    if not url:
+    """Update server_url on disk without removing install-time profile (exams still live on the server)."""
+    path = SHELL_CONFIG_PATH
+    data: dict = {}
+    if path.is_file():
         try:
-            SHELL_CONFIG_PATH.unlink(missing_ok=True)
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = raw
+        except (OSError, ValueError):
+            data = {}
+    url = (cfg.get("server_url") or "").strip().rstrip("/")
+    if url:
+        data["server_url"] = url
+    elif "server_url" in data:
+        del data["server_url"]
+    for drop in ("exit_password_hash", "exit_password_salt"):
+        data.pop(drop, None)
+    if not data:
+        try:
+            path.unlink(missing_ok=True)
         except OSError:
             pass
         return
     try:
-        SHELL_CONFIG_PATH.write_text(json.dumps({"server_url": url}, indent=2) + "\n", encoding="utf-8")
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     except OSError:
         pass

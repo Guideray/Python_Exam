@@ -945,7 +945,7 @@ async function pageSettings() {
         <div class="row"><a class="btn primary" href="/admin/api/lab/setup-file">${ICON("download")}Download lab setup file (pyexam.json)</a>
           <span class="muted small">Server: <b>${esc(lab.address)}</b></span></div>
         <p class="muted small">Keep the test server running while exams are in progress.</p>`
-      : `<p class="muted">Right now only this computer can take tests. To let other lab computers connect, close everything and open <b>PyExam Admin</b> on this computer, then come back to this page.</p>`}</div>`;
+      : `<p class="muted">This server is not reachable from other PCs yet. Run it with <code>host=0.0.0.0</code> in config, or use the hosted admin at your public URL.</p>`}</div>`;
 
   $("p-save").onclick = async () => {
     $("p-err").textContent = "";

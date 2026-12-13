@@ -218,7 +218,7 @@ def run_window(layout: Layout, server_url: str) -> None:
                 register_online(server_url, profile or known)
                 root.after(0, finish, None, profile)
             except PermissionError:
-                root.after(0, finish, "A PyExam file is in use. Close PyExam and PyExam Admin, then try again.")
+                root.after(0, finish, "PyExam is still open. Close it, then try again.")
             except Exception as e:  # noqa: BLE001
                 root.after(0, finish, f"Something went wrong: {e}")
 
