@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, excel, runner
 from .admin_service import AdminService
 from .config import DB_PATH, DEFAULT_PORT, SERVER_BIND_HOST, WEB_DIR, config_summary, installer_search_paths, resolve_installer_file
-from .installer_asset import ensure_installer_available
+from .installer_asset import ensure_installer_available, startup_installer_report
 from .db import Database
 from .exams import ExamStore, ValidationError
 from .service import CandidateService, ExamError
@@ -65,7 +65,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     admin.ensure_default_admin()
     store.seed_sample()
 
-    ensure_installer_available()
+    installer_info = startup_installer_report()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -77,7 +77,8 @@ def create_app(db_path: Path | None = None) -> FastAPI:
                     pass
                 await asyncio.sleep(5)
         task = asyncio.create_task(sweeper())
-        db.log_event(None, "server_start", f"version={__version__}")
+        inst = "installer=ok" if installer_info.get("ok") else "installer=missing"
+        db.log_event(None, "server_start", f"version={__version__} {inst} db={DB_PATH}")
         yield
         task.cancel()
 

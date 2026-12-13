@@ -7,22 +7,14 @@ from __future__ import annotations
 
 import sys
 
-from .config import ACTIVE_PROFILE, config_summary, resource_dir
-from .installer_asset import STANDARD_NAME, ensure_installer_available, publish_destination
+from .config import config_summary
+from .installer_asset import startup_installer_report
 
 
 def main() -> None:
-    bundled = resource_dir() / "bundled" / STANDARD_NAME
-    print("profile:", ACTIVE_PROFILE)
-    print("bundled source:", bundled, "exists=" + str(bundled.is_file()))
-    print("publish to:", publish_destination())
-    dest = ensure_installer_available()
-    if dest:
-        print("OK:", dest, "size=", dest.stat().st_size)
-        sys.exit(0)
-    print("FAILED: installer not published. Put", bundled, "on the server (git pull with exam_app/bundled/).")
+    info = startup_installer_report()
     print("config:", config_summary())
-    sys.exit(1)
+    sys.exit(0 if info.get("ok") else 1)
 
 
 if __name__ == "__main__":
