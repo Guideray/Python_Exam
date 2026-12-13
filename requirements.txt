@@ -1,0 +1,10 @@
+# PyExam — runtime dependencies (Python 3.10+)
+# Install:  uv pip install -r requirements.txt
+#       or: pip install -r requirements.txt
+
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+openpyxl>=3.1
+
+# Desktop locked app + native admin window (Windows only; not needed for Linux uvicorn server)
+pywebview>=5.0; sys_platform == "win32"

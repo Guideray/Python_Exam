@@ -1,0 +1,9 @@
+# PyExam — runtime + tests + Windows packaging
+# Install:  uv pip install -r requirements-dev.txt
+#       or: pip install -e ".[dev]"   (same deps via pyproject.toml)
+
+-r requirements.txt
+
+pytest>=8
+httpx>=0.27
+pyinstaller>=6; sys_platform == "win32"

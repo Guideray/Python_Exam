@@ -29,14 +29,27 @@ For many PCs at once: `PyExam-Setup.exe --silent --name "Priya Sharma" --email p
 
 **From source (developers):** install with [uv](https://docs.astral.sh/uv/), set `.env`, then run the server (see below). On Windows: `.venv\Scripts\python -m exam_app.admin_app` or `-m exam_app.server`. On Linux lab server, use `uvicorn` with `nohup`.
 
-### Install dependencies (uv)
+### Install dependencies
+
+**Linux server (API + admin in browser):**
 
 ```bash
 cd python_testing_proj
 uv venv
-uv pip install -e ".[dev]"
-# or: uv sync --extra dev   (after uv lock)
+uv pip install -r requirements.txt
+pip install -e .    # install the pyexam package itself
 ```
+
+**Windows dev / full app + tests:**
+
+```bash
+uv venv
+uv pip install -r requirements-dev.txt
+pip install -e .
+# or: uv pip install -e ".[dev]"
+```
+
+Dependency lists: `requirements.txt` (runtime), `requirements-dev.txt` (+ pytest, httpx, PyInstaller).
 
 ### Run on a Linux server (`nohup` + `uvicorn`)
 
