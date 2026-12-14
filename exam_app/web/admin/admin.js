@@ -365,6 +365,9 @@ function fmtWindow(e) {
 }
 function windowPill(e) {
   const now = Date.now();
+  if ("is_active" in e && !e.is_active && (e.starts_at || e.ends_at)) {
+    return '<span class="pill" title="Candidates do not see a draft. Switch it to Active and they see it in their list with its schedule.">Draft · not shown</span>';
+  }
   if (e.starts_at && now < Date.parse(e.starts_at)) return '<span class="pill part">Scheduled</span>';
   if (e.ends_at && now >= Date.parse(e.ends_at)) return '<span class="pill">Closed</span>';
   return e.starts_at || e.ends_at ? '<span class="pill good">Open now</span>' : "";
@@ -409,6 +412,7 @@ async function pageExam(id) {
       <div class="grid3">
         <label>Opens at <span class="muted">(optional)</span><input id="s-start" type="datetime-local" value="${toLocalInput(e.starts_at)}"></label>
         <label>Closes at <span class="muted">(optional)</span><input id="s-end" type="datetime-local" value="${toLocalInput(e.ends_at)}"></label>
+        <p class="muted small" style="margin:-4px 0 10px">Once the test is <b>Active</b>, candidates see it in their list right away, with its date and time and a countdown; the Start button turns on at the opening time.</p>
         <div class="muted small" style="align-self:center">Candidates see the test in advance and can start it only between these times.
           A test still running at closing time is submitted then. Leave both empty for any time.</div>
       </div>

@@ -337,6 +337,30 @@ function renderMe() {
   $("me-initials").textContent = initials(p.name);
 }
 
+// The chosen test's schedule, in plain words, kept up to date every second.
+function renderSchedule(t) {
+  const el = $("login-sched");
+  if (!t || (!t.starts_at && !t.ends_at)) { el.hidden = true; return; }
+  const st = liveState(t), now = srvNow();
+  const end = t.ends_at && new Date(t.ends_at);
+  let kind = "", head = "", sub = "";
+  if (st === "upcoming") {
+    kind = "soon"; head = `Scheduled · ${schedText(t)}`;
+    sub = `Opens in ${untilText(Date.parse(t.starts_at) - now)}. The Start button turns on by itself at that time.`;
+  } else if (st === "open" || st === "in_progress") {
+    kind = "open"; head = end ? `Open now · closes ${sameDay(end, new Date(now)) ? "today" : fmtDay(end)} at ${fmtClock(end)}` : "Open now";
+    sub = end ? `Closes in ${untilText(Date.parse(t.ends_at) - now)}. Start in time: the test also ends when the window closes.` : "";
+  } else if (st === "closed") {
+    kind = "closed"; head = `Closed · it was scheduled ${schedText(t)}`;
+    sub = "Ask the invigilator if you think this is a mistake.";
+  } else {
+    kind = "done"; head = `Scheduled · ${schedText(t)}`;
+  }
+  el.className = "sched-banner " + kind;
+  el.innerHTML = `${ICON(kind === "soon" ? "clock" : kind === "open" ? "check-circle" : "lock")}<div><b>${esc(head)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>`;
+  el.hidden = false;
+}
+
 function renderLive() {
   $("mt-clock").textContent = `${fmtDay(new Date(srvNow()))} · ${fmtClock(new Date(srvNow()))}`;
   document.querySelectorAll("#mt-list [data-exam]").forEach((el) => {
@@ -345,6 +369,7 @@ function renderLive() {
   });
   const t = S.exams.find((x) => x.id === S.examId);
   if (t && liveState(t) === "upcoming") $("btn-start").innerHTML = startLabel(t);
+  if (t) renderSchedule(t);
 }
 
 function startLabel(t) {
@@ -363,12 +388,20 @@ function startLabel(t) {
 function renderHome() {
   const tests = S.exams, e = tests.find((x) => x.id === S.examId);
   // list of tests
-  $("mt-list").innerHTML = tests.length ? tests.map((t) => `
+  const card = (t) => `
     <button type="button" class="mt-card ${t.id === S.examId ? "selected" : ""} is-${liveState(t)}${t.retake ? " is-retake" : ""}" data-exam="${t.id}">
       <span class="mt-title">${esc(t.title)}</span>
       <span class="mt-when">${ICON("clock")}${esc(schedText(t))}</span>
       <span class="mt-meta">${t.duration_minutes} min · ${t.question_count} questions${t.attempts.length > 1 || t.retake ? ` · ${t.attempts.length} attempt${t.attempts.length > 1 ? "s" : ""}` : ""}<span class="st-slot">${statusPill(t)}</span></span>
-    </button>`).join("")
+    </button>`;
+  // grouped so a scheduled test is never lost below the others: open now, then scheduled (soonest first), then finished
+  const GROUPS = [["Open now", ["in_progress", "open"]], ["Scheduled", ["upcoming"]], ["Finished", ["completed", "closed"]]];
+  const grouped = GROUPS.map(([label, states]) => {
+    const list = tests.filter((t) => states.includes(liveState(t)));
+    if (states[0] === "upcoming") list.sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+    return list.length ? `<div class="mt-group"><span>${label}</span><b>${list.length}</b></div>${list.map(card).join("")}` : "";
+  }).join("");
+  $("mt-list").innerHTML = tests.length ? grouped
     : `<div class="mt-empty">${ICON("clock")}<b>No tests for you yet</b><span>When a test is scheduled for you it appears here. This page updates by itself.</span></div>`;
   $("mt-list").querySelectorAll("[data-exam]").forEach((b) => (b.onclick = () => {
     S.examId = +b.dataset.exam; $("login-error").textContent = ""; renderHome();
@@ -381,6 +414,7 @@ function renderHome() {
     $("login-desc").textContent = "No test is scheduled for you right now. Your tests will appear on the right as soon as the admin assigns them.";
     $("login-facts").innerHTML = ""; $("login-instructions").innerHTML = ""; rules.hidden = true;
     $("login-attempts").hidden = true;
+    $("login-sched").hidden = true;
     $("login-form").hidden = true;
     renderLive();
     return;
@@ -393,8 +427,9 @@ function renderHome() {
   $("login-facts").innerHTML = fact(e.duration_minutes + " min", "Duration") +
     fact(e.question_count, e.mcq_count && e.coding_count ? `Questions (${e.coding_count} coding · ${e.mcq_count} MCQ)` : "Questions") +
     fact(+e.total_points.toFixed(2), "Total points") +
-    (e.starts_at || e.ends_at ? fact(schedText(e), "Scheduled") : fact("Python 3", "Language"));
+    fact("Python 3", "Language");
   $("login-instructions").innerHTML = shownInstructions(e.instructions).map((i) => `<li>${esc(i)}</li>`).join("");
+  renderSchedule(e);
   renderAttempts(e);
   // start area
   const st = liveState(e), canGo = st === "open" || st === "in_progress";
