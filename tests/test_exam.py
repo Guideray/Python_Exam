@@ -166,7 +166,7 @@ def test_excel_template_import_and_export(client):
     assert tpl.status_code == 200 and tpl.content[:2] == b"PK"
     b64 = base64.b64encode(tpl.content).decode()
     pv = c.post("/admin/api/excel/preview", json={"file": b64}).json()
-    assert pv["errors"] == [] and [q["type"] for q in pv["questions"]] == ["code", "code", "mcq", "mcq"]
+    assert pv["errors"] == [] and [q["type"] for q in pv["questions"]] == ["mcq", "mcq", "code", "code"]  # multiple choice first
     new = c.post("/admin/api/excel/new-test", json={"file": b64, "title": "From Excel"}).json()
     exam = c.get(f"/admin/api/exams/{new['id']}").json()
     assert exam["title"] == "From Excel" and len(exam["questions"]) == 4
@@ -610,3 +610,34 @@ def test_trying_to_leave_counts_as_one_warning(client, tmp_path):
     assert store.call(t, "event", {"type": "focus_lost", "detail": "x"})["violations"] == 1
     assert store.call(t, "event", {"type": "escape_attempt", "detail": "Alt+Tab"})["violations"] == 1
     assert [e["type"] for e in store.bundle(t)["events"]] == ["escape_attempt", "blocked_shortcut"]
+
+
+def test_excel_upload_puts_mcq_first_and_shuffle_keeps_them_first(client):
+    import base64
+    import io as _io
+
+    from openpyxl import load_workbook
+
+    from exam_app import excel
+    c = client
+    admin_login(c)
+    wb = load_workbook(_io.BytesIO(excel.template_bytes()))  # template: coding sheet before the MCQ sheet
+    b64 = base64.b64encode((lambda b: (wb.save(b), b.getvalue())[1])(_io.BytesIO())).decode()
+    new = c.post("/admin/api/excel/new-test", json={"file": b64, "title": "Order"}).json()
+    exam = c.app.state.store.get_exam(new["id"])
+    kinds = [q["type"] for q in exam["questions"]]
+    assert kinds == sorted(kinds, key=lambda k: 0 if k == "mcq" else 1) and kinds[0] == "mcq"
+
+    # shuffle mixes only within each kind: multiple-choice questions stay first for everybody
+    store = c.app.state.store
+    e = store.get_exam(new["id"])
+    store.update_exam(new["id"], {**{k: e[k] for k in ("title", "description", "instructions", "duration_minutes")},
+                                  "shuffle_questions": 1, "is_active": 1})
+    for i in range(6):
+        email = f"shuf{i}@example.com"
+        c.post("/api/register", json={"name": f"Shuf {i}", "email": email})
+        c.post("/api/start", json={"exam_id": new["id"], "email": email})
+    by_id = {q["id"]: q["type"] for q in store.get_exam(new["id"])["questions"]}
+    for row in c.app.state.db.all("SELECT question_order FROM sessions WHERE exam_id=?", (new["id"],)):
+        order = json.loads(row["question_order"])
+        assert [by_id[q] for q in order] == kinds and sorted(order) == sorted(by_id)

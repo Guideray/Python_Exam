@@ -434,7 +434,16 @@ class CandidateService:
                 (cid, exam["id"], token, "[]", start.isoformat(), deadline.isoformat(), exam["total_points"],
                  machine, ip, now_iso()))
             if exam["shuffle_questions"]:
-                random.Random(sid).shuffle(order)
+                # mix the order within each kind only, so multiple-choice questions stay where they were put
+                # (normally first) and coding questions stay after them
+                rng = random.Random(sid)
+                kinds = [q["type"] for q in exam["questions"]]
+                pools = {}
+                for qid, kind in zip(order, kinds):
+                    pools.setdefault(kind, []).append(qid)
+                for pool in pools.values():
+                    rng.shuffle(pool)
+                order = [pools[kind].pop(0) for kind in kinds]
             self.db.execute("UPDATE sessions SET question_order=? WHERE id=?", (json.dumps(order), sid))
             for q in exam["questions"]:
                 self.db.execute("INSERT INTO answers (session_id, question_id, code, updated_at) VALUES (?,?,?,?)",

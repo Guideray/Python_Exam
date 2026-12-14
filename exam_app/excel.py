@@ -151,6 +151,7 @@ def template_bytes() -> bytes:
         ("1. Fill in the 'Coding questions' and/or 'MCQ questions' sheets. One question per row. Columns marked * are required.", None),
         ("2. Delete the example rows (or overwrite them) before importing.", None),
         ("3. In the admin portal open a test and choose 'Import from Excel', or choose 'New test from Excel' on the Tests page.", None),
+        ("4. In the test, multiple-choice questions come first, then coding questions (each in the order of its sheet).", None),
         ("", None),
         ("CODING QUESTIONS", Font(bold=True)),
         ("• Question text: what the candidate must do. Put **two stars** around words for bold and `backticks` around code.", None),
@@ -312,6 +313,8 @@ def parse_workbook(data: bytes) -> dict:
                 settings["access_code"] = val.strip()
             elif key.startswith("instructions"):
                 settings["instructions"] = [ln.strip() for ln in val.splitlines() if ln.strip()]
+    # multiple-choice questions first, then coding (each in sheet order)
+    questions.sort(key=lambda q: 0 if q["type"] == "mcq" else 1)
     return {"questions": questions, "errors": errors, "settings": settings}
 
 
