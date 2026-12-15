@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <link rel="icon" href="/shared/pyexam-icon.png">
 <title>PyExam Admin</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c1c22">
 <link rel="stylesheet" href="admin.css?v=__V__">
 </head>
 <body>
@@ -25,11 +26,11 @@
   <aside class="sidebar">
     <div class="brand"><img class="logo" src="/shared/pyexam-icon.png" alt=""> PyExam <span class="tag">Admin</span></div>
     <nav>
-      <a href="#/" data-nav="dashboard"><i data-icon="grid"></i>Dashboard</a>
-      <a href="#/exams" data-nav="exams"><i data-icon="edit"></i>Tests &amp; questions</a>
-      <a href="#/results" data-nav="results"><i data-icon="chart"></i>Results &amp; live</a>
-      <a href="#/candidates" data-nav="candidates"><i data-icon="users"></i>Candidates</a>
-      <a href="#/settings" data-nav="settings"><i data-icon="settings"></i>Settings</a>
+      <a href="#/" data-nav="dashboard"><i data-icon="grid"></i><span>Dashboard</span></a>
+      <a href="#/exams" data-nav="exams"><i data-icon="edit"></i><span>Tests<span class="nav-long"> &amp; questions</span></span></a>
+      <a href="#/results" data-nav="results"><i data-icon="chart"></i><span>Results<span class="nav-long"> &amp; live</span></span></a>
+      <a href="#/candidates" data-nav="candidates"><i data-icon="users"></i><span>Candidates</span></a>
+      <a href="#/settings" data-nav="settings"><i data-icon="settings"></i><span>Settings</span></a>
     </nav>
     <div class="side-foot">
       <div class="muted small">Signed in as <b id="me-name"></b></div>

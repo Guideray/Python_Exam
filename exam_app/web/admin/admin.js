@@ -122,6 +122,39 @@ async function boot() {
   route();
 }
 
+// ------------------------------------------------------- tables on phones
+// Every table scrolls sideways inside its card instead of being cut off, and on a phone (admin.css) each row
+// becomes a card whose cells show their column name, taken from the header row into data-label.
+function fitTables(root = document) {
+  root.querySelectorAll("table.tbl").forEach((t) => {
+    if (!t.parentElement.classList.contains("tbl-wrap")) {
+      const w = document.createElement("div");
+      w.className = "tbl-wrap";
+      t.replaceWith(w);
+      w.appendChild(t);
+    }
+    const head = [...t.rows].find((r) => r.querySelector("th"));
+    if (head) head.classList.add("tbl-head");
+    const labels = [];
+    if (head) for (const c of head.cells) for (let i = 0; i < (c.colSpan || 1); i++) labels.push(c.textContent.trim());
+    for (const r of t.rows) {
+      if (r === head) continue;
+      let col = 0;
+      for (const c of r.cells) {
+        const label = labels[col] || "";
+        if (c.dataset.label !== label) c.dataset.label = label;
+        col += c.colSpan || 1;
+      }
+    }
+  });
+}
+let fitQueued = false;
+new MutationObserver(() => {
+  if (fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(() => { fitQueued = false; fitTables(); });
+}).observe(document.body, { childList: true, subtree: true });
+
 // ---------------------------------------------------------------- router
 const routes = [
   [/^#?\/?$/, "dashboard", pageDashboard],
@@ -783,7 +816,7 @@ async function pageAttempt(sid) {
       <div class="stat"><b style="${d.warnings ? "color:var(--red)" : ""}">${d.warnings}</b><span>Warnings${
         Object.keys(kinds).length ? " · " + Object.entries(kinds).map(([k, n]) => `${esc(k.toLowerCase())} ${n}`).join(" · ") : ""}</span></div>
       <div class="stat"><b>${d.runs.length}</b><span>Runs &amp; submissions</span></div>
-      <div class="stat"><b style="font-size:15px;line-height:1.9">${fmtTime(s.started_at)}<br>${s.ended_at ? fmtTime(s.ended_at) : (live ? fmtLeft(s.remaining_seconds) + " left" : "")}</b><span>Started / ended · ${esc(s.machine || "")} ${esc(s.ip || "")}</span></div>
+      <div class="stat stat-times"><b style="font-size:15px;line-height:1.9">${fmtTime(s.started_at)}<br>${s.ended_at ? fmtTime(s.ended_at) : (live ? fmtLeft(s.remaining_seconds) + " left" : "")}</b><span>Started / ended · ${esc(s.machine || "")} ${esc(s.ip || "")}</span></div>
     </div>
     <div class="card flush"><div class="card-head"><h2>Warnings</h2>
       <span class="muted small">Counted at most once per 5 seconds.${attempts ? ` ${attempts} more blocked key or gesture attempt${attempts === 1 ? "" : "s"} recorded in the activity log.` : ""}</span></div>
