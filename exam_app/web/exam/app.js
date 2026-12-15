@@ -888,20 +888,59 @@ function setViolations(n) {
 }
 
 // ------------------------------------------------------------------ finish
+// "Finish test" opens a full review page in place of the questions (the timer and lockdown keep running).
+function reviewStatus(q) {
+  const a = S.answers[q.id] || {};
+  if (q.type === "mcq") {
+    const ch = a.choices || [];
+    return ch.length ? { cls: "good", text: "Answered", detail: ch.map((i) => `<b>${LETTERS[i]}.</b> ${esc(q.options[i])}`).join("<br>") }
+      : { cls: "bad", text: "Not answered", detail: "" };
+  }
+  if (a.submit_count) return a.local
+    ? { cls: "good", text: `Answer saved (${a.submit_count}×)`, detail: a.total ? `${a.passed}/${a.total} visible examples passed` : "" }
+    : { cls: a.score >= q.points ? "good" : "part", text: `Submitted ${a.submit_count}×`, detail: `Best score ${+a.score} / ${+q.points}` };
+  if (a.local && (a.code || "").trim() !== (q.starter_code || "").trim())
+    return { cls: "part", text: "Written, not submitted", detail: "Your code will be graded at the end." };
+  return { cls: "bad", text: "Not submitted", detail: "" };
+}
+function setReview(on) {
+  $("review").hidden = !on;
+  $("workspace").hidden = on;
+  document.querySelector("#screen-exam .qbar").hidden = on;
+  $("btn-finish").hidden = on;
+  if (!on && S.editor) setTimeout(() => S.editor.layout(), 0);
+}
 $("btn-finish").onclick = async () => {
   await Promise.all([...S.unsaved].map((qid) => saveNow(qid)));
-  $("finish-summary").innerHTML = "<tr><th>Question</th><th>Status</th><th class='num'>Points</th></tr>" +
-    S.questions.map((q, i) => {
-      const a = S.answers[q.id] || {};
-      const status = q.type === "mcq"
-        ? ((a.choices || []).length ? "Answered" : '<span class="out-err">Not answered</span>')
-        : (a.submit_count ? (a.local ? `Answer saved (${a.submit_count}×)` : `Submitted ${a.submit_count}× · best ${+a.score}`)
-          : a.local && (a.code || "").trim() !== (q.starter_code || "").trim() ? "Written, not submitted (graded at the end)" : '<span class="out-err">Not submitted</span>');
-      return `<tr><td>${i + 1}. ${esc(q.title)}</td><td>${status}</td><td class="num">${+q.points}</td></tr>`;
-    }).join("");
-  $("modal-finish").hidden = false;
+  const rows = S.questions.map((q) => ({ q, st: reviewStatus(q) }));
+  const done = rows.filter((r) => r.st.cls === "good").length, open = rows.filter((r) => r.st.cls === "bad").length;
+  $("review-stats").innerHTML =
+    `<span class="pill">${rows.length} question${rows.length === 1 ? "" : "s"}</span>` +
+    `<span class="pill good">${done} answered</span>` +
+    (rows.length - done - open ? `<span class="pill part">${rows.length - done - open} not submitted</span>` : "") +
+    (open ? `<span class="pill bad">${open} not answered</span>` : "");
+  $("review-list").innerHTML = rows.map(({ q, st }, i) => `
+    <div class="review-item ${st.cls}">
+      <span class="review-no">${i + 1}</span>
+      <div class="review-main">
+        <div class="review-title">${esc(q.title)}</div>
+        <div class="review-meta">${q.type === "mcq" ? "Multiple choice" : "Coding"} · ${+q.points} point${q.points === 1 ? "" : "s"}</div>
+        ${st.detail ? `<div class="review-detail">${st.detail}</div>` : ""}
+      </div>
+      <span class="pill ${st.cls}">${st.text}</span>
+      <button class="btn small" data-goto="${q.id}">${ICON("arrow-left")}Go to question</button>
+    </div>`).join("");
+  setReview(true);
+  $("review-scroll").scrollTop = 0;
+  $("review-scroll").focus({ preventScroll: true });  // arrow keys / Page Down / wheel scroll the list straight away
 };
-$("btn-finish-cancel").onclick = () => ($("modal-finish").hidden = true);
+$("review-list").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-goto]");
+  if (!b) return;
+  setReview(false);
+  selectQuestion(+b.dataset.goto);
+});
+$("btn-finish-cancel").onclick = () => setReview(false);
 $("btn-finish-confirm").onclick = () => doFinish("submitted");
 
 async function doFinish(reason) {
@@ -910,7 +949,7 @@ async function doFinish(reason) {
   $("btn-finish-confirm").disabled = true;
   try {
     await Promise.all([...S.unsaved].map((qid) => saveNow(qid)));
-    $("modal-finish").hidden = true;
+    setReview(false);
     showScreen("loading");
     $("loading-text").textContent = "Grading your answers…";
     let st = await api("finish", { reason }, { retry: 10 });

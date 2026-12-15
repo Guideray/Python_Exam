@@ -135,6 +135,25 @@
       </div>
     </section>
   </main>
+
+  <!-- Review before finishing: a full page (not a popup), still inside the locked test with the timer running -->
+  <main class="review" id="review" hidden>
+    <div class="review-scroll" id="review-scroll" tabindex="-1">
+      <div class="review-inner">
+        <div class="review-head">
+          <h1>Review your answers</h1>
+          <p class="muted">Check every question below before you finish. After finishing you cannot change your answers. Code you never submitted is graded automatically.</p>
+          <div class="review-stats" id="review-stats"></div>
+        </div>
+        <div class="review-list" id="review-list"></div>
+      </div>
+    </div>
+    <footer class="review-foot">
+      <button class="btn big" id="btn-finish-cancel"><i data-icon="arrow-left"></i>Back to questions</button>
+      <span class="spacer"></span>
+      <button class="btn danger big" id="btn-finish-confirm"><i data-icon="send"></i>Finish and submit</button>
+    </footer>
+  </main>
   <div class="focus-warning" id="focus-warning" hidden>You left the exam window. This has been recorded.</div>
 </section>
 
@@ -158,18 +177,6 @@
 </section>
 
 <!-- Modals -->
-<div class="modal-backdrop" id="modal-finish" hidden>
-  <div class="modal">
-    <h3>Finish the test?</h3>
-    <p class="muted">After finishing you cannot change your answers. Code you never submitted is graded automatically.</p>
-    <table class="result-table" id="finish-summary"></table>
-    <div class="modal-actions">
-      <button class="btn ghost" id="btn-finish-cancel">Keep working</button>
-      <button class="btn danger" id="btn-finish-confirm"><i data-icon="send"></i>Finish and submit</button>
-    </div>
-  </div>
-</div>
-
 <div class="modal-backdrop" id="modal-admin" hidden>
   <div class="modal small-modal">
     <h3>Invigilator exit</h3>
