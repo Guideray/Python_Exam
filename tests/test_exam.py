@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -519,6 +520,10 @@ def test_offline_attempt_is_written_on_the_pc_and_graded_on_upload(client, tmp_p
     assert db.scalar("SELECT COUNT(*) FROM events WHERE session_id=? AND type='focus_lost'", (sid,)) == 1
     store.heartbeat(tok)  # sent once only
     assert db.scalar("SELECT COUNT(*) FROM events WHERE session_id=? AND type='focus_lost'", (sid,)) == 1
+    # saved with the time it happened on the PC, and the text as written (no raw "(at …)" added)
+    pc_at = store._one("SELECT at FROM events WHERE token=? AND type='focus_lost'", (tok,))["at"]
+    ev = db.one("SELECT detail, created_at FROM events WHERE session_id=? AND type='focus_lost'", (sid,))
+    assert ev["detail"] == "x" and datetime.fromisoformat(ev["created_at"]) == datetime.fromisoformat(pc_at)
 
     # finish with no network: kept on the PC, sent later
     net["down"] = True
@@ -535,6 +540,8 @@ def test_offline_attempt_is_written_on_the_pc_and_graded_on_upload(client, tmp_p
     assert abs(s["score"] - expected) < 0.01  # hidden tests graded on the server
     assert db.scalar("SELECT COUNT(*) FROM code_snapshots WHERE session_id=?", (sid,)) >= 2
     assert db.scalar("SELECT COUNT(*) FROM runs WHERE session_id=? AND kind='run'", (sid,)) == 1
+    # the upload resends every event: a warning the heartbeat already sent is not counted twice
+    assert db.scalar("SELECT COUNT(*) FROM events WHERE session_id=? AND type='focus_lost'", (sid,)) == 1
     # sending again changes nothing
     again = c.post("/api/upload", json=store.bundle(tok), headers={"X-Session-Token": tok}).json()
     assert again["result"]["score"] == s["score"]

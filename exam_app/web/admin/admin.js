@@ -757,6 +757,12 @@ async function pageResults(examId) {
 // --------------------------------------------------------- attempt detail
 async function pageAttempt(sid) {
   const d = await GET(`/sessions/${sid}`);
+  // Older records sent from the PC kept the real time inside the text, "… (at 2026-…+00:00)": show it as the time.
+  for (const e of d.events) {
+    const m = /\s*\(at ([^)]*)\)\s*$/.exec(e.detail || "");
+    if (m) { e.detail = e.detail.slice(0, m.index); if (!isNaN(new Date(m[1]))) e.created_at = m[1]; }
+  }
+  d.events.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
   const s = d.session;
   const live = s.status === "in_progress";
   const warnTypes = new Set(["focus_lost", "escape_attempt"]);

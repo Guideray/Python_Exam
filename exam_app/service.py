@@ -21,6 +21,17 @@ VIOLATION_TYPES = ("focus_lost", "escape_attempt")
 FOCUS_DEBOUNCE_SECONDS = 5
 CLIENT_EVENTS = {"focus_lost", "escape_attempt", "focus_regained", "external_paste_blocked", "paste", "blocked_shortcut",
                  "reload_blocked", "client_error", "question_opened"}
+
+
+def event_time(value) -> str:
+    """A time sent by the PC, as UTC ISO text like the server's own; the server's clock when it is missing or bad."""
+    try:
+        t = parse_iso(str(value))
+        return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
+    except (TypeError, ValueError):
+        return now_iso()
+
+
 ID_RE = re.compile(r"^[A-Za-z0-9._/@-]{1,40}$")
 # An offline attempt is uploaded at the end. The server waits this long after the deadline before it closes the
 # attempt itself (the PC may be finishing its upload); an upload that arrives later still replaces the result.
@@ -269,7 +280,8 @@ class CandidateService:
         self.db.execute("UPDATE sessions SET last_seen_at=? WHERE id=?", (now_iso(), s["id"]))
         for ev in (data.get("events") or [])[:100]:
             if isinstance(ev, dict) and ev.get("type") in CLIENT_EVENTS and s["status"] == "in_progress":
-                self.db.log_event(s["id"], ev["type"], f"{str(ev.get('detail') or '')[:400]} (at {ev.get('at', '')})")
+                # saved at the moment it happened on the PC, not when the heartbeat reached the server
+                self.db.log_event(s["id"], ev["type"], str(ev.get("detail") or "")[:400], event_time(ev.get("at")))
         return {"status": s["status"], "remaining_seconds": self.remaining(s), "end_reason": s["end_reason"]}
 
     def upload(self, token: str, data: dict) -> dict:
@@ -327,10 +339,14 @@ class CandidateService:
                             (sid, int(r["qid"]), str(r.get("kind") or "run")[:10], str(r.get("code") or "")[:100_000],
                              r.get("stdin"), r.get("stdout"), r.get("stderr"), r.get("exit_code"), r.get("timed_out"),
                              r.get("passed"), r.get("total"), r.get("duration_ms"), str(r.get("at") or now_iso())))
+                # the upload carries every event of the attempt: drop the copies the heartbeats already sent
+                kinds = sorted(CLIENT_EVENTS | {"mcq_answer"})
+                con.execute(f"DELETE FROM events WHERE session_id=? AND type IN ({','.join('?' * len(kinds))})",
+                            (sid, *kinds))
                 for ev in (data.get("events") or [])[:5_000]:
                     if isinstance(ev, dict) and ev.get("type") in CLIENT_EVENTS | {"mcq_answer"}:
                         con.execute("INSERT INTO events (session_id, type, detail, created_at) VALUES (?,?,?,?)",
-                                    (sid, ev["type"], str(ev.get("detail") or "")[:500], str(ev.get("at") or now_iso())))
+                                    (sid, ev["type"], str(ev.get("detail") or "")[:500], event_time(ev.get("at"))))
             # grade on the server, against every test: each submitted version (the best counts) and the last code
             for q in exam["questions"]:
                 if q["type"] != "code":

@@ -187,7 +187,7 @@ class AdminService:
             "questions": questions,
             "runs": self.db.all("""SELECT id, question_id, kind, passed, total, exit_code, timed_out, duration_ms,
                                    created_at FROM runs WHERE session_id=? ORDER BY id DESC LIMIT 300""", (sid,)),
-            "events": self.db.all("SELECT type, detail, created_at FROM events WHERE session_id=? ORDER BY id", (sid,)),
+            "events": self.db.all("SELECT type, detail, created_at FROM events WHERE session_id=? ORDER BY created_at, id", (sid,)),
             "warnings": self.cand._violations(sid),
         }
 

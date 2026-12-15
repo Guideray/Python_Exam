@@ -244,10 +244,10 @@ class Database:
             row = con.execute(sql, params).fetchone()
             return row[0] if row else None
 
-    def log_event(self, session_id: int | None, type_: str, detail: str = "") -> None:
+    def log_event(self, session_id: int | None, type_: str, detail: str = "", at: str | None = None) -> None:
         self.execute(
             "INSERT INTO events (session_id, type, detail, created_at) VALUES (?,?,?,?)",
-            (session_id, type_, (detail or "")[:2000], now_iso()),
+            (session_id, type_, (detail or "")[:2000], at or now_iso()),
         )
 
     # ---------------------------------------------------------- settings
